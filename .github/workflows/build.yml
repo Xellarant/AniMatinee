@@ -28,7 +28,16 @@ jobs:
       - name: Test release tooling
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Exercise real plugin build, signing and promotion in a disposable repository
-        run: python3 scripts/release_smoke.py
+        run: python3 scripts/release_smoke.py --artifacts "$RUNNER_TEMP/fixture-artifacts"
+      - name: Upload verified fixture for review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: smoke-provider-fixture
+          path: |
+            ${{ runner.temp }}/fixture-artifacts/SmokeProvider.cs3
+            ${{ runner.temp }}/fixture-artifacts/SmokeProvider.cs3.sha256
+          if-no-files-found: error
+          retention-days: 7
       - name: Test and package affected modules
         run: python3 scripts/releases.py build --candidates "$RUNNER_TEMP/candidates"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
