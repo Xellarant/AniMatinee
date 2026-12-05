@@ -6,6 +6,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 import java.util.Properties
 
 buildscript {
+    val pluginCommit = "32895aedb6366f5075cb99bbd2e6ce0a7cac325d"
     repositories {
         google()
         mavenCentral()
@@ -15,7 +16,8 @@ buildscript {
         classpath("com.android.tools.build:gradle:8.7.3")
         classpath("com.android.tools:r8:9.1.57")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.0")
-        classpath("com.github.recloudstream:gradle:32895aedb6366f5075cb99bbd2e6ce0a7cac325d")
+        // JitPack published this commit with its 12-character revision.
+        classpath("com.github.recloudstream:gradle:${pluginCommit.take(12)}")
     }
 }
 
