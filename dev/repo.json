@@ -1,0 +1,9 @@
+{
+  "description": "Development builds of AniMatinee plugins for free, ad-supported anime sources.",
+  "manifestVersion": 1,
+  "name": "AniMatinee (Dev)",
+  "pluginLists": [
+    "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/dev/plugins.json"
+  ],
+  "shortCode": "anmdev"
+}
