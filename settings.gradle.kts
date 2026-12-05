@@ -1,19 +1,22 @@
-rootProject.name = "CloudstreamPlugins"
+rootProject.name = "AniMatinee"
 
-// This file sets what projects are included.
-// All new projects should get automatically included unless specified in the "disabled" variable.
-
-val disabled = listOf<String>()
-
-File(rootDir, ".").eachDir { dir ->
-    if (!disabled.contains(dir.name) && File(dir, "build.gradle.kts").exists()) {
-        include(dir.name)
-    }
+val modules = rootDir.resolve("plugins").listFiles().orEmpty()
+    .filter { it.isDirectory && it.resolve("build.gradle.kts").isFile }
+    .associateBy { it.name }
+require(modules.keys.all { it.matches(Regex("[A-Za-z][A-Za-z0-9_]*")) }) {
+    "Use letters, digits and underscores for plugin module names."
 }
 
-fun File.eachDir(block: (File) -> Unit) {
-    listFiles()?.filter { it.isDirectory }?.forEach { block(it) }
+val selection = providers.gradleProperty("aniMatineeModules").orNull
+val selected = when {
+    selection == null -> modules.keys.sorted()
+    selection.isEmpty() -> emptyList()
+    else -> selection.split(',')
 }
-
-// To only include a single project, comment out the previous lines (except the first one), and include your plugin like so:
-// include("PluginName")
+require(selected.distinct().size == selected.size && selected.all(modules::containsKey)) {
+    "Unknown or repeated module in aniMatineeModules=$selection. Available: ${modules.keys.sorted()}"
+}
+for (name in selected) {
+    include(":$name")
+    project(":$name").projectDir = modules.getValue(name)
+}

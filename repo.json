@@ -1,0 +1,9 @@
+{
+  "name": "AniMatinee (Stable)",
+  "description": "Tested CloudStream plugins for free, ad-supported anime sources.",
+  "manifestVersion": 1,
+  "shortCode": "anm",
+  "pluginLists": [
+    "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/plugins.json"
+  ]
+}
