@@ -6,7 +6,7 @@ from unittest.mock import patch
 import zipfile
 
 import releases as r
-from release_smoke import LocalReleases, signing_environment
+from release_smoke import LocalReleases, export_fixture, signing_environment
 
 
 REPO = "example/AniMatinee"
@@ -58,6 +58,23 @@ class ReleaseTests(unittest.TestCase):
             source = candidate(root / "inputs", 3, ["SmokeProvider"])
             with self.assertRaisesRegex(ValueError, "fixture"):
                 r.publish(root / "builds", root / "inputs", REPO, 3, source, r.GitHubReleases(REPO))
+
+    def test_fixture_export_contains_only_the_promoted_binary_and_checksum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            builds, output = root / "builds", root / "export"
+            source = candidate(root / "inputs", 17, ["SmokeProvider"])
+            with patch.dict(os.environ, signing_environment(root)):
+                r.publish(builds, root / "inputs", REPO, 17, source, LocalReleases(root / "assets"))
+                with self.assertRaisesRegex(ValueError, "promoted"):
+                    export_fixture(builds, REPO, 17, output)
+                self.assertFalse(output.exists())
+                r.promote(builds, REPO, "all-latest")
+                export_fixture(builds, REPO, 17, output)
+            self.assertEqual({"SmokeProvider.cs3", "SmokeProvider.cs3.sha256"}, {f.name for f in output.iterdir()})
+            binary = output / "SmokeProvider.cs3"
+            self.assertEqual((root / "inputs/SmokeProvider/SmokeProvider.cs3").read_bytes(), binary.read_bytes())
+            self.assertEqual(f"{r.digest(binary)}  {binary.name}\n", (output / "SmokeProvider.cs3.sha256").read_text())
 
     def test_bootstrap_publishes_only_empty_indices_to_local_git(self):
         with tempfile.TemporaryDirectory() as tmp:

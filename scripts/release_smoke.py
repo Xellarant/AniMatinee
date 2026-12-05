@@ -1,4 +1,5 @@
 """Exercise the release pipeline in a disposable checkout with an ephemeral certificate."""
+import argparse
 import base64
 import hashlib
 import os
@@ -38,7 +39,23 @@ def signing_environment(scratch):
             "PLUGIN_SIGNING_CERT_SHA256": hashlib.sha256(cert).hexdigest()}
 
 
-def smoke(scratch):
+def export_fixture(builds, repo, version, destination):
+    name = "SmokeProvider"
+    folder = builds / r.relative_bundle(name, version)
+    signed_entry = r.verify(folder, repo, name, version)["plugin"]
+    if r.get_index(builds, repo, "stable").get(name) != signed_entry:
+        raise ValueError("The signed fixture differs from the promoted Stable entry")
+    filename = name + ".cs3"
+    data = (folder / filename).read_bytes()
+    checksum = hashlib.sha256(data).hexdigest()
+    if signed_entry["fileHash"] != "sha256-" + checksum:
+        raise ValueError("Fixture bytes changed during export")
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / filename).write_bytes(data)
+    (destination / (filename + ".sha256")).write_bytes(f"{checksum}  {filename}\n".encode())
+
+
+def smoke(scratch, artifacts=None):
     repo = "local/AniMatinee"
     original = Path(__file__).resolve().parent.parent
     checkout, remote = scratch / "source", scratch / "remote.git"
@@ -72,9 +89,14 @@ def smoke(scratch):
             r.publish_commit(builds, "Smoke Stable")
         with r.builds_checkout(checkout) as builds:
             assert r.get_index(builds, repo, "stable")["SmokeProvider"]["version"] == version
+            if artifacts is not None:
+                export_fixture(builds, repo, version, artifacts)
     print("Verified Gradle output, signed Dev publication and both promotion scopes in local Git.")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--artifacts", type=Path, help="Directory for the verified fixture and its SHA-256 checksum")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        smoke(Path(tmp))
+        smoke(Path(tmp), args.artifacts)
