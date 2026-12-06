@@ -37,6 +37,7 @@ private const val SESSION_KEY = "#EXT-X-SESSION-KEY:"
 private const val MAX_PLAYLIST_BYTES = 2L * 1024 * 1024
 private val attribute = Regex("""(?:^|,)([A-Z0-9-]+)=("[^"]*"|[^,"]+)""")
 private val uriScheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+private val resourceSuffixes = setOf("ts", "m4s", "mp4", "aac", "mp3", "vtt", "key", "bin")
 
 private fun attributes(line: String): Map<String, String> =
     attribute.findAll(line.substringAfter(':')).associate {
@@ -44,6 +45,7 @@ private fun attributes(line: String): Map<String, String> =
     }
 
 private fun supportedKeys(lines: List<String>): Boolean = lines.all { line ->
+    if (line == "#EXT-X-KEY" || line == "#EXT-X-SESSION-KEY") return@all false
     if (!line.startsWith(KEY) && !line.startsWith(SESSION_KEY)) return@all true
     val fields = attributes(line)
     when (fields["METHOD"]) {
@@ -76,6 +78,7 @@ internal fun needsPlutoAuthorization(master: HttpUrl, request: HttpUrl): Boolean
     master.isWebAddress() && request.isWebAddress() &&
         (master.host == "pluto.tv" || master.host.endsWith(".pluto.tv")) &&
         request.host == master.host && request.port == master.port &&
+        request.encodedPath.substringAfterLast('.').lowercase() !in resourceSuffixes &&
         (request == master || request.encodedPath.endsWith(".m3u8", ignoreCase = true))
 
 private data class Playlist(val url: HttpUrl, val text: String)
@@ -153,12 +156,17 @@ internal class PlutoHls(client: OkHttpClient = OkHttpClient()) {
         val renditionLines = mutableMapOf<Int, HttpUrl>()
         val uriLines = mutableSetOf<Int>()
         val groupLines = mutableMapOf<Pair<String?, String?>, MutableList<Int>>()
+        val skipped = mutableSetOf<Int>()
+        fun addRendition(index: Int, value: String) {
+            val url = playlistUrl(root.url, value, credentials)
+            if (url == null) skipped.add(index) else renditionLines[index] = url
+        }
         for ((index, line) in lines.withIndex()) {
             when {
                 line.startsWith(STREAM) -> {
                     val next = lines.getOrNull(index + 1) ?: throw IOException("Missing HLS variant.")
                     if (next.isEmpty() || next.startsWith('#')) throw IOException("Invalid HLS variant.")
-                    renditionLines[index] = playlistUrl(root.url, next, credentials)
+                    addRendition(index, next)
                     uriLines.add(index + 1)
                 }
                 line.startsWith(MEDIA) || line.startsWith(IFRAME) -> {
@@ -166,7 +174,7 @@ internal class PlutoHls(client: OkHttpClient = OkHttpClient()) {
                     if (line.startsWith(MEDIA)) {
                         groupLines.getOrPut(fields["TYPE"] to fields["GROUP-ID"]) { mutableListOf() }.add(index)
                     }
-                    fields["URI"]?.let { renditionLines[index] = playlistUrl(root.url, it, credentials) }
+                    fields["URI"]?.let { addRendition(index, it) }
                 }
             }
         }
@@ -182,29 +190,34 @@ internal class PlutoHls(client: OkHttpClient = OkHttpClient()) {
                 }
             }.awaitAll().filterNotNull().toSet()
         }
-        val skipped = renditionLines.filterValues { it !in compatible }.keys.toMutableSet()
+        skipped.addAll(renditionLines.filterValues { it !in compatible }.keys)
+        val replacements = mutableMapOf<Int, String>()
         for ((index, line) in lines.withIndex()) {
             if (!line.startsWith(STREAM)) continue
             val fields = attributes(line)
-            if (listOf("AUDIO", "VIDEO", "SUBTITLES").any { type ->
-                    groupLines[type to fields[type]]?.all { it in skipped } == true
-                }) skipped.add(index)
+            fun lostGroup(type: String): Boolean {
+                val id = fields[type] ?: return false
+                return groupLines[type to id]?.all { it in skipped } ?: true
+            }
+            if (lostGroup("AUDIO") || lostGroup("VIDEO")) skipped.add(index)
+            if (lostGroup("SUBTITLES")) {
+                // Optional text failing should not remove the picture and its audio.
+                replacements[index] = STREAM + attribute.findAll(line.substringAfter(':'))
+                    .filter { it.groupValues[1] != "SUBTITLES" }
+                    .joinToString(",") { it.value.removePrefix(",") }
+            }
             if (index in skipped) skipped.add(index + 1)
         }
         if (uriLines.none { it !in skipped }) throw IOException("No compatible Pluto TV HLS rendition.")
-        val playlist = if (skipped.isEmpty()) root else root.copy(
-            text = lines.filterIndexed { index, _ -> index !in skipped }.joinToString("\n", postfix = "\n")
+        val playlist = if (skipped.isEmpty() && replacements.isEmpty()) root else root.copy(
+            text = lines.mapIndexedNotNull { i, line -> if (i in skipped) null else replacements[i] ?: line }
+                .joinToString("\n", postfix = "\n")
         )
         return PlaybackSession(credentials, playlist, compatible)
     }
 
-    private fun playlistUrl(base: HttpUrl, value: String, credentials: PlutoPlayback): HttpUrl {
-        val url = base.resolve(value)
-        if (url == null || !safeUrl(url, credentials) || !url.encodedPath.endsWith(".m3u8", true)) {
-            throw IOException("Invalid Pluto TV playlist reference.")
-        }
-        return url
-    }
+    private fun playlistUrl(base: HttpUrl, value: String, credentials: PlutoPlayback): HttpUrl? =
+        base.resolve(value)?.takeIf { safeUrl(it, credentials) && it.encodedPath.endsWith(".m3u8", true) }
 
     private fun safeUrl(url: HttpUrl, credentials: PlutoPlayback): Boolean {
         val token = credentials.authorization.removePrefix("Bearer ")
@@ -223,6 +236,7 @@ internal class PlutoHls(client: OkHttpClient = OkHttpClient()) {
                 is PlaylistReply.Moved -> {
                     // A playlist can redirect to a CDN, but never probe a media or key resource.
                     val next = playlistUrl(url, reply.location, credentials)
+                        ?: throw IOException("Invalid Pluto TV playlist redirect.")
                     allowBearer = allowBearer && needsPlutoAuthorization(credentials.url, next)
                     url = next
                 }
