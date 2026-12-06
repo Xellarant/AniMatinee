@@ -1,5 +1,6 @@
 package org.animatinee.pluto
 
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -69,7 +70,7 @@ class PlutoHlsTest {
             .replace("#EXTINF:6.0,", "#EXT-X-CUE-OUT:6\n#EXTINF:6.0,")
             .replace("#EXT-X-ENDLIST", "#EXT-X-CUE-IN\n#EXT-X-ENDLIST")
         val audioGroup = "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Fixture Audio\",DEFAULT=YES,URI=\"audio.m3u8\""
-        val requests = mutableListOf<Request>()
+        val requests = CopyOnWriteArrayList<Request>()
         val upstream = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests.add(request)
