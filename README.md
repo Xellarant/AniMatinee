@@ -1,23 +1,23 @@
 # AniMatinee
 
-AniMatinee is an unofficial CloudStream extension repository for free, ad-supported anime. Each plugin has its own version and release. Stable and Dev start with empty catalogs. The first planned plugin is PlutoTV on demand.
+AniMatinee is an unofficial CloudStream extension repository for free, ad-supported anime. Each plugin has its own version and release.
 
 ## Install
 
-In CloudStream on Android or Android TV, open **Settings → Extensions → Add repository**. Enter the URL for the channel you want. The repository descriptors also declare the shortcodes below. Use a direct URL until its shortcode redirect has been activated and tested in CloudStream.
+In CloudStream on Android or Android TV, open **Settings → Extensions → Add repository** and enter the shortcode or full URL for your channel.
 
 | Channel | Shortcode | Repository URL |
 | --- | --- | --- |
 | Stable · manually promoted releases | `anm` | [Stable repo.json](https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/repo.json) |
 | Dev · successful builds from the default branch | `anmdev` | [Dev repo.json](https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/dev/repo.json) |
 
-The URLs become available on the first successful publication. Both channels are for use with the [official CloudStream app](https://github.com/recloudstream/cloudstream). See the [CloudStream Wiki](https://cloudstream.miraheze.org/wiki/Main_Page) for setup help.
+Both channels are for use with the [official CloudStream app](https://github.com/recloudstream/cloudstream). See the [CloudStream Wiki](https://cloudstream.miraheze.org/wiki/Main_Page) for setup help.
 
 ## Plugin status
 
 | Plugin | Release status | What needs verification |
 | --- | --- | --- |
-| PlutoTV | Planned · Phase 2 | The US anime VOD selection can be thin, varies by region and rotates, so saved titles may disappear. The upstream port embeds `/gsa/` in title URLs, meaning one route change could invalidate every saved link. Check a film and a series episode against the live US catalog, retain stable IDs, and identify clear HLS. Document and skip unsupported encrypted variants. [Upstream PlutoTV module](https://github.com/Bnyro/GermanProviders/tree/master/PlutoTV) |
+| PlutoTV | On-demand plugin in device testing | The US catalog returned four anime shelves. Both the sampled film and episode advertised AES-128 HLS. Phone and Google TV playback in CloudStream are pending. Titles rotate and availability varies by region. [Upstream PlutoTV module](https://github.com/Bnyro/GermanProviders/tree/2589f45f9cace1e01ac53d82a825a1a8d400b070/PlutoTV) |
 | Cineverse · RetroCrush and Midnight Pulp | Planned · Phase 3 | Verify anonymous VOD and the catalog API on each brand, then inspect the manifest for DRM. Clear HLS takes the shorter playback path. Budget separately for Widevine integration and device testing. Proceed with Widevine only if a genuine device challenge receives a usable license with **no cookie or authorization header**. A session or token requirement ends the spike. Keep mature titles and report the media types each catalog actually serves. |
 | RetroCrush distribution | Open question before Phase 3 | Check where the free, ad-supported linear channel appears in both Roku apps and whether both brands still have distinct, anonymously playable **on-demand** catalogs. Reports of a FAST channel moving between menus are insufficient to determine provider count. Register one provider if the catalogs have consolidated, or two in the same module if separate catalogs share a backend. [Roku channel report](https://www.reddit.com/r/retrocrush/comments/1uhym9d/how_to_keep_watching_the_retrocrush_channel_for/) |
 | Tubi | Planned · Phase 4 | Measure guest token lifetime first and test segment requests across expiry. A token lasting hours may cover an entire title. If expiry interrupts playback, use a segment-rewriting relay for the tokenized CDN paths and test continuation at the same position on phone and TV. Stop on required device attestation. The reference implementations call this mode *video via phone*. [M6+](https://github.com/aslafy-z/cloudstream-plugins/tree/main/plugins/M6Plus) · [france.tv](https://github.com/aslafy-z/cloudstream-plugins/tree/main/plugins/FranceTV) |
