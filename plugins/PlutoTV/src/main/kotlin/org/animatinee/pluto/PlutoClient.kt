@@ -8,8 +8,11 @@ package org.animatinee.pluto
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import java.io.IOException
+import java.net.URI
+import java.net.URISyntaxException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -29,11 +32,13 @@ internal data class PlutoCategory(val name: String, val items: List<PlutoTitle>)
 internal data class PlutoTitle(
     val id: String, val type: String, val name: String, val genre: String?,
     val description: String?, val durationMinutes: Int?,
+    val posterUrl: String?, val backgroundPosterUrl: String?,
 )
 
 internal data class PlutoEpisode(
     val id: String, val name: String, val season: Int?, val number: Int?,
     val description: String?, val durationMinutes: Int?,
+    val posterUrl: String?,
 )
 
 // Credentials and session-scoped URLs must never become saved episode data or appear in logs.
@@ -237,21 +242,41 @@ internal class PlutoClient(
         var season: Int? = null
         var number: Int? = null
         var stitched: Stitched? = null
+        // Optional image fields vary between titles. An unexpected shape should
+        // drop only that image, including when a single entry in covers is malformed.
+        var covers: JsonNode? = null
+        var featuredImage: JsonNode? = null
+        var poster16_9: JsonNode? = null
 
         private fun minutes() = originalContentDuration?.takeIf { it > 0 }
             ?.let { TimeUnit.MILLISECONDS.toMinutes(it) }?.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.toInt()
+
+        private fun coverUrl(aspectRatio: String? = null): String? {
+            val entries = covers?.takeIf { it.isArray } ?: return null
+            for (entry in entries) {
+                if (aspectRatio != null && entry.path("aspectRatio").textValue() != aspectRatio) continue
+                imageUrl(entry.path("url"))?.let { return it }
+            }
+            return null
+        }
 
         fun title(): PlutoTitle? {
             val key = validId(id) ?: return null
             val kind = type?.takeIf { it == "movie" || it == "series" } ?: return null
             val title = name?.takeIf(String::isNotBlank) ?: return null
-            return PlutoTitle(key, kind, title, genre, description, minutes())
+            val featured = imageUrl(featuredImage?.path("path"))
+            val wide = imageUrl(poster16_9?.path("path"))
+            val poster = coverUrl("347:500") ?: coverUrl("1:1") ?: coverUrl() ?: featured ?: wide
+            val background = featured ?: wide ?: coverUrl("16:9") ?: coverUrl("4:3")
+            return PlutoTitle(key, kind, title, genre, description, minutes(), poster, background)
         }
 
         fun episode(seasonNumber: Int?): PlutoEpisode? {
             val key = validId(id) ?: return null
             val title = name?.takeIf(String::isNotBlank) ?: return null
-            return PlutoEpisode(key, title, season ?: seasonNumber, number, description, minutes())
+            val poster = imageUrl(poster16_9?.path("path")) ?: coverUrl("16:9") ?: coverUrl("4:3")
+                ?: coverUrl()
+            return PlutoEpisode(key, title, season ?: seasonNumber, number, description, minutes(), poster)
         }
     }
 
@@ -275,6 +300,15 @@ internal class PlutoClient(
         val ID = Regex("[A-Za-z0-9_-]{1,128}")
         val TOKEN = Regex("[A-Za-z0-9._~+/=-]{1,16384}")
         fun validId(value: String?) = value?.takeIf(ID::matches)
+
+        fun imageUrl(node: JsonNode?): String? {
+            val value = node?.textValue() ?: return null
+            val uri = try { URI(value) } catch (_: URISyntaxException) { return null }
+            return value.takeIf {
+                uri.scheme.equals("https", ignoreCase = true) && uri.host.equals("images.pluto.tv", ignoreCase = true) &&
+                    (uri.port == -1 || uri.port == 443) && uri.rawUserInfo == null && uri.rawFragment == null
+            }
+        }
 
         fun server(value: String?): HttpUrl = value?.toHttpUrlOrNull()?.takeIf {
             it.isHttps && it.port == 443 && (it.host == "pluto.tv" || it.host.endsWith(".pluto.tv")) &&
