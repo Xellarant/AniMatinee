@@ -1,5 +1,6 @@
 package org.animatinee.pluto
 
+import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.TvType
@@ -11,13 +12,14 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlutoVodTest {
     // Synthetic IDs and paths. The US probe established id in search, _id in VOD
     // entries/episodes, a bare array in the items response, and stitched.path
     // on the sampled film/episode. The interceptor answers every request locally.
-    private class Fixture {
+    private class Fixture(private val artwork: Map<String, String> = emptyMap()) {
         val requestedIds = mutableListOf<List<String>>()
         val guestToken = "fixture.guest.token"
         var ticket = "original-ticket"
@@ -25,13 +27,17 @@ class PlutoVodTest {
         private val series = "series02"
         private val episode = "episode03"
 
-        private fun movieJson() = """
+        private fun imageFields(record: String) = artwork[record]?.let { ",$it" }.orEmpty()
+
+        private fun movieJson(source: String) = """
             {"_id":"$film","type":"movie","name":"Fixture Movie","genre":"Adventure",
              "originalContentDuration":5400000,"description":"Fixture plot",
-             "stitched":{"path":"/vod/$film/master.m3u8?ticket=$ticket"}}
+             "stitched":{"path":"/vod/$film/master.m3u8?ticket=$ticket"}${imageFields("$source-film")}}
         """.trimIndent()
 
-        private val seriesJson = """{"_id":"$series","name":"Fixture Series","type":"series","genre":"Adventure"}"""
+        private fun seriesJson(source: String) = """
+            {"_id":"$series","name":"Fixture Series","type":"series","genre":"Adventure"${imageFields("$source-series")}}
+        """.trimIndent()
 
         val client = PlutoClient(OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
@@ -46,7 +52,7 @@ class PlutoVodTest {
                                 "stitcher":"https://stitcher.pluto.tv"}}
                 """.trimIndent()
                 "/v4/vod/categories" -> """
-                    {"categories":[{"_id":"shelf01","name":"Anime Adventure","items":[${movieJson()},$seriesJson]}]}
+                    {"categories":[{"_id":"shelf01","name":"Anime Adventure","items":[${movieJson("catalog")},${seriesJson("catalog")}]}]}
                 """.trimIndent()
                 "/v1/search" -> """
                     {"data":[{"id":"$series","type":"series","name":"Fixture Series"},
@@ -58,7 +64,7 @@ class PlutoVodTest {
                     val ids = requireNotNull(url.queryParameter("ids")).split(',')
                     requestedIds.add(ids)
                     // Deliberately return VOD detail in a different order than search.
-                    listOf(film to movieJson(), series to seriesJson)
+                    listOf(film to movieJson("detail"), series to seriesJson("detail"))
                         .filter { it.first in ids }
                         .joinToString(prefix = "[", postfix = "]") { it.second }
                 }
@@ -66,7 +72,7 @@ class PlutoVodTest {
                     {"_id":"$series","name":"Fixture Series","seasons":[{"number":2,"episodes":[
                       {"_id":"$episode","type":"episode","name":"Fixture Episode","season":2,"number":3,
                        "originalContentDuration":1440000,
-                       "stitched":{"path":"/vod/$episode/master.m3u8?ticket=$ticket"}}
+                       "stitched":{"path":"/vod/$episode/master.m3u8?ticket=$ticket"}${imageFields("episode")}}
                     ]}]}
                 """.trimIndent()
                 else -> error("Unexpected fixture request to ${url.encodedPath}")
@@ -109,6 +115,100 @@ class PlutoVodTest {
         assertEquals("$seriesUrl/episode/episode03", ep.data)
         assertEquals(2, ep.season)
         assertEquals(3, ep.episode)
+    }
+
+    // Synthetic URLs use the field paths and aspect ratios observed in the US
+    // artwork probe. Home cards come from categories; search cards use VOD items.
+    private val imageBase = "https://images.pluto.tv"
+
+    private fun titleArtwork(record: String) = """
+        "covers":[
+          {"aspectRatio":"1:1","url":"$imageBase/$record-square.jpg"},
+          {"aspectRatio":"16:9","url":"$imageBase/$record-wide.jpg"},
+          {"aspectRatio":"347:500","url":"$imageBase/$record-portrait.jpg"}
+        ],
+        "poster16_9":{"path":"$imageBase/$record-landscape.jpg"},
+        "featuredImage":{"path":"$imageBase/$record-featured.jpg"}
+    """.trimIndent()
+
+    private suspend fun homePosters(provider: PlutoProvider): Map<String, String?> {
+        val section = provider.mainPage.first()
+        val request = MainPageRequest(section.name, section.data, section.horizontalImages)
+        return provider.getMainPage(1, request).items.flatMap { it.list }.associate { it.name to it.posterUrl }
+    }
+
+    @Test
+    fun homeSearchAndDetailsUsePortraitCoversAndEpisodesUseLandscapePreviews() = runBlocking {
+        val records = listOf("catalog-film", "catalog-series", "detail-film", "detail-series")
+        val artwork = records.associateWith(::titleArtwork) + ("episode" to """
+            "covers":[{"aspectRatio":"16:9","url":"$imageBase/episode-cover.jpg"}],
+            "poster16_9":{"path":"$imageBase/episode-preview.jpg"}
+        """.trimIndent())
+        val provider = PlutoProvider(Fixture(artwork).client)
+        val home = homePosters(provider)
+        val search = provider.search("Fixture").associateBy { it.name }
+        for ((name, kind) in mapOf("Fixture Movie" to "film", "Fixture Series" to "series")) {
+            assertEquals("$imageBase/catalog-$kind-portrait.jpg", home.getValue(name))
+            val hit = search.getValue(name)
+            assertEquals("$imageBase/detail-$kind-portrait.jpg", hit.posterUrl)
+            val detail = provider.load(hit.url)
+            assertEquals(hit.posterUrl, detail.posterUrl)
+            assertEquals("$imageBase/detail-$kind-featured.jpg", detail.backgroundPosterUrl)
+            if (kind == "series") {
+                val episodes = (detail as TvSeriesLoadResponse).episodes
+                assertEquals("$imageBase/episode-preview.jpg", episodes.single().posterUrl)
+            }
+        }
+    }
+
+    @Test
+    fun malformedOptionalArtworkKeepsTitlesAndSelectsAvailableWideImages() = runBlocking {
+        val artwork = mapOf(
+            "catalog-film" to """
+                "covers":{"url":"$imageBase/not-an-array.jpg"},
+                "featuredImage":{"path":["$imageBase/not-a-string.jpg"]},
+                "poster16_9":{"path":"https://cdn.images.pluto.tv/film.jpg"}
+            """.trimIndent(),
+            "catalog-series" to titleArtwork("catalog-series"),
+            "detail-film" to """
+                "featuredImage":{"path":"http://images.pluto.tv/insecure.jpg"},
+                "poster16_9":{"path":"$imageBase/film-landscape.jpg"},
+                "covers":[{"aspectRatio":"16:9","url":"$imageBase/film-wide.jpg"}]
+            """.trimIndent(),
+            "detail-series" to """
+                "featuredImage":{"path":"https://guest@images.pluto.tv/credentials.jpg"},
+                "poster16_9":{"path":"$imageBase/fragment.jpg#unsafe"},
+                "covers":[{"aspectRatio":"16:9","url":"$imageBase/series-wide.jpg"}]
+            """.trimIndent(),
+            "episode" to """
+                "poster16_9":{"path":"https://images.pluto.tv:8443/not-default.jpg"},
+                "covers":[null,{"aspectRatio":"16:9","url":false},
+                          {"aspectRatio":"1:1","url":"$imageBase/episode-square.jpg"},
+                          {"aspectRatio":"16:9","url":"$imageBase/episode-wide.jpg"}]
+            """.trimIndent(),
+        )
+        val provider = PlutoProvider(Fixture(artwork).client)
+        val home = homePosters(provider)
+        assertNull(home.getValue("Fixture Movie"))
+        assertEquals("$imageBase/catalog-series-portrait.jpg", home.getValue("Fixture Series"))
+        val hits = provider.search("Fixture").associateBy { it.name }
+        val movie = provider.load(hits.getValue("Fixture Movie").url)
+        val series = provider.load(hits.getValue("Fixture Series").url) as TvSeriesLoadResponse
+        assertEquals("$imageBase/film-landscape.jpg", movie.backgroundPosterUrl)
+        assertEquals("$imageBase/series-wide.jpg", series.backgroundPosterUrl)
+        assertEquals("$imageBase/episode-wide.jpg", series.episodes.single().posterUrl)
+    }
+
+    @Test
+    fun episodeCanUseItsRemainingCoverWhenSeriesArtworkIsMissing() = runBlocking {
+        val artwork = mapOf("episode" to """
+            "covers":[{"aspectRatio":"1:1","url":"$imageBase/only-cover.jpg"}]
+        """.trimIndent())
+        val provider = PlutoProvider(Fixture(artwork).client)
+        val series = provider.load("https://pluto.tv/#animatinee-vod/series/series02") as TvSeriesLoadResponse
+        assertNull(series.posterUrl)
+        assertNull(series.backgroundPosterUrl)
+        assertEquals("$imageBase/only-cover.jpg", series.episodes.single().posterUrl)
     }
 
     @Test
