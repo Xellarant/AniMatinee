@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Run with python diagnose.py on an ordinary Tubi-supported connection.
-
-Read public Tubi pages and any explicitly published streaming manifest. Emit
-only redacted observations about this connection. Requires curl and Python 3.9+.
-"""
+"""Read known public Tubi pages with curl. Prints only redacted JSON. Python 3.9+."""
 
 import base64
 import collections
@@ -14,233 +10,247 @@ import subprocess
 import tempfile
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 
-HOME = "https://tubitv.com/"
+SITE = "https://tubitv.com"
+ROUTES = [
+    ("home", "/"), ("movies", "/movies"), ("search", "/search/Ghost%20Stories"),
+    ("film", "/movies/100039332/ghost-stories"), ("series", "/series/300016333/ghost-stories-dubbed"),
+    ("episode", "/tv-shows/200224039/s01-e01-amanojaku-tonight-the-spirits-will-be-resurrected"),
+]
 FIRST_PARTY = ("tubitv.com", "tubi.tv")
-MEDIA_CDNS = ("akamaized.net", "akamaihd.net", "cloudfront.net", "fastly.net")
-LINK_KINDS = {
-    "film": {"movie", "movies"},
-    "episode": {"tv-show", "tv-shows", "episode", "episodes"},
-    "series": {"series", "show", "shows"},
-    "catalog": {"category", "categories", "browse", "collection", "collections"},
-    "search": {"search"},
-}
-KNOWN_FIELDS = {
-    "id", "title", "type", "video_resources", "videoResources", "manifest", "video_url",
-    "videoUrl", "seasons", "episodes", "ratings", "description", "drm", "license_url",
-}
+ASSETS = FIRST_PARTY + ("akamaized.net", "akamaihd.net", "cloudfront.net", "fastly.net")
+FIELDS = set("id @id @graph @type type title name content contents category categories items data "
+             "results seasons episodes video video_resources videoResources manifest url contentUrl "
+             "image thumbnailUrl poster duration description drm license_url".split())
+HIDDEN_MEDIA = re.compile(r"trailer|promo|teaser|clip|advert|preview|(?:^|[^a-z])ads?(?:$|[^a-z])", re.I)
 
 
 class Stop(Exception):
-    """Only messages authored in this script can be included in the report."""
+    pass
 
 
-def destination(url, suffixes):
+def acceptable(url, domains):
     if not isinstance(url, str) or re.search(r'[\s"\\\x00-\x1f]', url):
         return False
     try:
         p = urlsplit(url)
-        host = p.hostname or ""
-        return (p.scheme == "https" and p.port in (443, None) and p.username is None
-                and p.password is None and not p.fragment
-                and any(host == d or host.endswith("." + d) for d in suffixes))
+        return (p.scheme == "https" and p.port in (None, 443) and p.username is None
+                and p.password is None and not p.fragment and p.hostname is not None
+                and any(p.hostname == d or p.hostname.endswith("." + d) for d in domains))
     except ValueError:
         return False
 
 
-def get(url, step, media=False):
-    allowed = FIRST_PARTY + MEDIA_CDNS if media else FIRST_PARTY
+def gate(status, headers, body):
+    # Check explicit gate signals even on a 200 response. Do not load challenge scripts.
+    if re.search(rb"(?im)^x-amzn-waf-action\s*:\s*(?:challenge|captcha)\b", headers):
+        return "AWS WAF action header"
+    if re.search(rb"(?i)awswaf(?:integration|\.com)|window\.gokuProps|\.waf\.aws\.amazon\.com/", body):
+        return "AWS WAF integration or challenge"
+    if re.search(rb"(?im)^cf-mitigated:\s*challenge", headers) or re.search(rb"(?i)challenge-platform/|cf-chl-|<title>just a moment", body):
+        return "Cloudflare challenge"
+    if re.search(rb"(?i)captcha-delivery\.com/(?:captcha|interstitial)|/_Incapsula_Resource|px-captcha|geo\.captcha-delivery\.com", body):
+        return "Automated-access check"
+    if re.search(rb"(?i)enable javascript and cookies to continue|checking your browser before accessing|"
+                 rb"<title[^>]*>\s*(?:human verification|pardon our interruption|attention required)", body):
+        return "Browser verification"
+    if re.search(rb"(?i)not (?:currently )?available in (?:your|this) (?:area|region|country)|unavailable in your (?:area|region|country)", body):
+        return "Regional availability notice"
+    if re.search(rb"(?is)<title[^>]*>\s*(?:access denied|unauthori[sz]ed|captcha|security check|verify you are human)", body):
+        return "Access check"
+    if re.search(rb"(?is)<title[^>]*>\s*(?:sign[ -]?in|log[ -]?in|create an account)|(?:must|need to) (?:sign|log) in to (?:watch|continue)", body):
+        return "Account required"
+    if status in (401, 403, 429, 451):
+        return f"HTTP {status} access restriction"
+    return None
+
+
+def get(url, row, asset=False):
+    domains = ASSETS if asset else FIRST_PARTY
     with tempfile.TemporaryDirectory() as d:
-        body = Path(d, "response")
+        body_path, headers_path = Path(d, "body"), Path(d, "headers")
         for _ in range(4):
-            if not destination(url, allowed):
-                raise Stop("Destination outside the probe's permitted HTTPS origins.")
-            if urlsplit(url).hostname == "gdpr.tubi.tv":
-                raise Stop("Tubi redirected this connection to its regional availability notice.")
-            if not media and re.search(r"/(?:login|signin|sign-in|register)(?:/|$)", urlsplit(url).path, re.I):
-                raise Stop("Tubi directed this request to account sign-in.")
-            # A published media URL can include credentials in its query. Supply
-            # the URL through stdin and discard curl diagnostics. Never use cookies.
-            p = subprocess.run(
-                [shutil.which("curl.exe") or shutil.which("curl") or "curl", "-q", "-s",
-                 "--globoff", "--proto", "=https", "--connect-timeout", "6", "--max-time", "18",
-                 "--max-filesize", str(5 * 1024 * 1024), "-o", str(body),
-                 "-w", "%{http_code}\n%{redirect_url}", "--config", "-"],
-                input=f'url = "{url}"\n'.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                timeout=22, check=False,
+            if not acceptable(url, domains):
+                raise Stop("URL outside the inspected HTTPS origins.")
+            u = urlsplit(url)
+            if u.hostname == "gdpr.tubi.tv" or re.search(r"/(?:sign[-_]?in|log[-_]?in|register)(?:/|$)", u.path, re.I):
+                raise Stop("Service directed the request to regional availability or sign-in.")
+            result = subprocess.run(
+                [shutil.which("curl.exe") or shutil.which("curl") or "curl", "-q", "-s", "--globoff", "--proto", "=https",
+                 "--connect-timeout", "5", "--max-time", "20", "--max-filesize", "6291456",
+                 "-D", str(headers_path), "-o", str(body_path), "-w", "%{http_code}\n%{redirect_url}", "--config", "-"],
+                input=f'url = "{url}"\n'.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=24,
             )
-            code, _, redirect = p.stdout.partition(b"\n")
-            status = int(code) if re.fullmatch(rb"[0-9]{3}", code) else 0
-            step.setdefault("http", []).append(status)
-            if p.returncode:
-                step["curlExit"] = p.returncode
+            code, _, loc = result.stdout.partition(b"\n")
+            status = int(code) if re.fullmatch(rb"\d{3}", code) else 0
+            row.setdefault("http", []).append(status)
+            if result.returncode:
+                row["curlExit"] = result.returncode
                 raise Stop("Curl transport or response-size limit.")
-            if 300 <= status < 400 and redirect:
-                url = redirect.decode("utf-8")
+            data, headers = body_path.read_bytes(), headers_path.read_bytes()
+            reason = gate(status, headers, data[:500000])
+            if reason:
+                row.update(gate=reason, pageClass="access gate")
+                title = re.search(rb"(?is)<title[^>]*>([^<]{0,180})</title>", data[:100000])
+                row["titleClass"] = safe_title(title[1].decode("utf-8", "replace") if title else "")
+                row["enableJavaScriptText"] = bool(re.search(rb"(?i)enable javascript|javascript (?:is )?required", data[:500000]))
+                raise Stop(reason)
+            if 300 <= status < 400 and loc:
+                url = loc.decode()
                 continue
             if status != 200:
-                raise Stop("Public request did not return HTTP 200.")
-            return url, body.read_bytes()
+                raise Stop(f"Public request returned HTTP {status}.")
+            return url, data
         raise Stop("Redirect limit.")
 
 
 class Page(HTMLParser):
-    def __init__(self, url):
+    def __init__(self, route):
         super().__init__(convert_charrefs=True)
-        self.url = url
-        self.links = collections.defaultdict(dict)
-        self.fields = set()
-        self.media = []
-        self.in_script = False
-        self.forms = []
-        self.form = None
-
-    def candidate(self, value):
-        if isinstance(value, str) and re.search(r"\.(?:m3u8|mpd)(?:[?#]|$)", value, re.I):
-            u = urljoin(self.url, value)
-            if u not in self.media and destination(u, FIRST_PARTY + MEDIA_CDNS):
-                self.media.append(u)
+        self.title_id = route.split("/")[2] if re.match(r"^/(movies|series|tv-shows)/[0-9]+/", route) else None
+        self.counts = collections.Counter()
+        self.paths = set()
+        self.manifests = []
+        self.art = None
+        self.in_title = False
+        self.title = ""
+        self.inline = False
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
-        if tag == "a" and a.get("href"):
-            u = urljoin(self.url, a["href"])
-            if destination(u, FIRST_PARTY):
-                parts = set(urlsplit(u).path.lower().strip("/").split("/"))
-                for kind, patterns in LINK_KINDS.items():
-                    if parts & patterns:
-                        self.links[kind][u] = None
+        if tag == "title":
+            self.in_title = True
         elif tag == "script":
-            self.in_script = not a.get("src")
-        elif tag in ("video", "source"):
-            self.candidate(a.get("src"))
-        elif tag == "form" and (a.get("method") or "GET").upper() == "GET":
-            self.form = {"action": urljoin(self.url, a.get("action") or self.url), "name": None, "other": False}
-        elif tag == "input" and self.form is not None and a.get("name"):
-            if (a.get("type") or "text").lower() in ("search", "text") and a["name"].lower() in ("q", "query", "search"):
-                self.form["name"] = a["name"]
-            elif (a.get("type") or "").lower() != "submit":
-                self.form["other"] = True
+            self.inline = not a.get("src")
+            self.counts["inlineScripts" if self.inline else "script[src]"] += 1
+        elif tag == "meta" and a.get("property") == "og:image" and a.get("content"):
+            self.art = self.art or a["content"]
+            self.counts['meta[property="og:image"]'] += 1
+        elif tag == "a" and a.get("href"):
+            self.counts["a[href]"] += 1
+            m = re.match(r"^(?:https://tubitv\.com)?/(movies|tv-shows|series)/[0-9]+/", a["href"])
+            if m:
+                self.counts["a[href]:" + m[1]] += 1
+        elif tag == "noscript" or (tag == "div" and a.get("id") in ("app", "root", "__next")):
+            self.counts["noscript" if tag == "noscript" else "appRoot"] += 1
 
     def handle_endtag(self, tag):
         if tag == "script":
-            self.in_script = False
-        if tag == "form" and self.form is not None:
-            f = self.form
-            if f["name"] and not f["other"] and destination(f["action"], FIRST_PARTY):
-                s = urlsplit(f["action"])
-                query = parse_qsl(s.query) + [(f["name"], "anime")]
-                self.forms.append(urlunsplit(s._replace(query=urlencode(query))))
-            self.form = None
+            self.inline = False
+        if tag == "title":
+            self.in_title = False
 
     def handle_data(self, data):
-        if not self.in_script:
+        if self.in_title:
+            self.title += data[:160]
+        if not self.inline:
             return
-        # Only read already published inline structured data. Never execute JS or
-        # follow synthesized endpoints inferred from client implementation details.
         data = data.strip()
-        prefix = re.match(r"^(?:window\.)?__[A-Za-z0-9_]+\s*=\s*", data)
+        assignment = re.match(r"^(?:window\.)?__[A-Za-z0-9_]+\s*=\s*", data)
         try:
-            obj, _ = json.JSONDecoder().raw_decode(data[prefix.end():] if prefix else data)
+            obj, _ = json.JSONDecoder().raw_decode(data[assignment.end():] if assignment else data)
         except (ValueError, RecursionError):
             return
-        queue = [(obj, False)]
+        self.counts["inlineJsonValues"] += 1
+        self.visit_json(obj)
+
+    def visit_json(self, root):
+        queue = [(root, "$", False, False, False)]
         while queue:
-            obj, media_context = queue.pop()
+            obj, path, matched, resource, promo = queue.pop()
             if isinstance(obj, dict):
-                self.fields.update(KNOWN_FIELDS.intersection(obj))
+                if self.title_id and "id" in obj:
+                    matched = str(obj["id"]) == self.title_id
+                    resource = False
+                promo = promo or any(HIDDEN_MEDIA.search(str(obj.get(k, ""))[:250]) for k in ("type", "@type", "name", "title"))
                 for key, value in obj.items():
-                    media_field = key in {"video_resources", "videoResources", "manifest", "video_url", "videoUrl", "contentUrl"}
-                    queue.append((value, media_context or media_field))
+                    child = path + "." + (key if key in FIELDS else "*")
+                    if key in FIELDS and len(child) <= 120 and len(self.paths) < 64:
+                        self.paths.add(child)
+                    is_resource = resource or key in ("video_resources", "videoResources")
+                    is_promo = promo or bool(HIDDEN_MEDIA.search(key))
+                    if (matched and is_resource and not is_promo and key in ("url", "manifest", "contentUrl")
+                            and isinstance(value, str) and re.search(r"\.(?:m3u8|mpd)(?:\?|$)", value, re.I)
+                            and not HIDDEN_MEDIA.search(urlsplit(value).path)):
+                        self.manifests.append(value)
+                    if isinstance(value, (list, dict)):
+                        queue.append((value, child, matched, is_resource, is_promo))
             elif isinstance(obj, list):
-                queue.extend((v, media_context) for v in obj)
-            elif isinstance(obj, str) and media_context:
-                self.candidate(obj)
+                queue.extend((value, path + "[]", matched, resource, promo) for value in obj if isinstance(value, (list, dict)))
 
 
-def visit(url, step):
-    final, body = get(url, step)
-    data = body.decode("utf-8", "replace")
-    if re.search(r"<title[^>]*>\s*(?:just a moment|access denied|captcha)|"
-                 r"not currently available in your area|unfortunately,? tubi is (?:not available|unavailable) in your area",
-                 data[:300000], re.I):
-        raise Stop("Tubi presented a regional unavailability or access-check page.")
-    if not re.search(r"<(?:!doctype html|html)(?:\s|>)", data[:4096], re.I):
-        raise Stop("Page response was not recognizable HTML.")
-    page = Page(final)
-    page.feed(data)
-    step.update(links={k: len(v) for k, v in sorted(page.links.items())},
-                structuredFields=sorted(page.fields), searchForms=len(page.forms),
-                linkedManifests=len(page.media))
-    return page
+def safe_title(title):
+    labels = (("ghost stories", "sample title"), ("tubi", "Tubi"), ("verification", "verification"),
+              ("security", "security"), ("access denied", "access denied"), ("just a moment", "challenge"))
+    return next((label for text, label in labels if text in title.lower()), "other" if title.strip() else "absent")
 
 
-def observed_lifetime(url):
-    for _, token in parse_qsl(urlsplit(url).query):
-        if not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{1,8192}\.[A-Za-z0-9_-]+", token):
-            continue
+def lifetime(url):
+    for match in re.finditer(r"(?<![\w.-])([\w-]+)\.([\w-]{1,8192})\.([\w-]+)(?![\w.-])", unquote(url)):
         try:
-            payload = token.split(".")[1]
-            claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-            start, end = claims["iat"], claims["exp"]
+            data = json.loads(base64.urlsafe_b64decode(match[2] + "=" * (-len(match[2]) % 4)))
+            start, end = data.get("iat"), data.get("exp")
             if type(start) is int and type(end) is int and start < end:
                 return end - start
-        except (ValueError, TypeError, KeyError, RecursionError):
+        except (AttributeError, ValueError, RecursionError):
             pass
     return None
 
 
 def main():
     report = {"source": "Tubi", "steps": []}
-    def step(name):
-        row = {"step": name}
+    def step(label):
+        row = {"step": label}
         report["steps"].append(row)
         return row
-
+    arts, manifests = [], []
     try:
-        home = visit(HOME, step("home"))
-        pages = [home]
-        titles = []
-        for kind in ("catalog", "search", "film", "series", "episode"):
-            candidates = [u for p in pages for u in p.links[kind]]
-            if kind == "search":
-                forms = [u for p in pages for u in p.forms]
-                candidates = forms or candidates
-            if candidates:
-                row = step(kind)
-                if kind == "search":
-                    row["requested"] = "published GET form" if forms else "published link"
-                sample = visit(candidates[0], row)
-                pages.append(sample)
-                if kind in ("film", "series", "episode"):
-                    titles.append(sample)
-        urls = [u for p in titles for u in p.media]
-        if not urls:
-            raise Stop("No explicit anonymous manifest on the sampled content pages; player traffic and expiry remain unverified.")
-        row = step("published-manifest")
-        final, body = get(urls[0], row, media=True)
-        if body.lstrip().startswith(b"#EXTM3U"):
-            row["format"] = "HLS"
-            row["keyOrSessionKeyTag"] = bool(re.search(rb"^#EXT-X-(?:SESSION-)?KEY:", body, re.M))
-        elif re.search(rb"<(?:[\w.-]+:)?MPD[\s>]", body[:16000]):
-            row["format"] = "DASH"
-            row["contentProtection"] = b"ContentProtection" in body
-        else:
-            raise Stop("Published URL did not return a recognizable manifest.")
-        row["jwtClaimLifetimeSeconds"] = observed_lifetime(final) or observed_lifetime(urls[0])
-        report["outcome"] = "Sampled one manifest; playback, refresh and resume remain unverified."
-    except Stop as e:
-        report["outcome"] = str(e)
-    except (OSError, ValueError, subprocess.TimeoutExpired, RecursionError):
-        report["outcome"] = "Unexpected transport or document format; raw details withheld."
-    print(json.dumps(report, indent=2))
+        for label, route in ROUTES:
+            row = step(label)
+            final, data = get(SITE + route, row)
+            if not re.search(rb"(?i)<(?:!doctype html|html)(?:\s|>)", data[:4096]):
+                raise Stop("Expected a public HTML page.")
+            page = Page(route)
+            page.feed(data.decode("utf-8", "replace"))
+            row["titleClass"] = safe_title(page.title)
+            row["enableJavaScriptText"] = bool(re.search(rb"enable (?:or allow )?javascript|javascript (?:is )?required", data, re.I))
+            row["selectors"] = dict(page.counts)
+            row["publishedFieldPaths"] = sorted(page.paths)
+            row["pageClass"] = ("structured page" if page.counts["inlineJsonValues"] else "linked HTML"
+                                if page.counts["a[href]"] else "script shell" if page.counts["script[src]"] else "unclassified HTML")
+            row["matchingFullTitleManifestCount"] = len(page.manifests)
+            if page.title_id and page.art:
+                arts.append(urljoin(final, page.art))
+            manifests.extend(urljoin(final, m) for m in page.manifests)
+        for label, urls in (("sample-title-artwork", arts), ("sample-title-manifest", manifests)):
+            if not urls:
+                continue
+            row = step(label)
+            url = next((u for u in urls if acceptable(u, ASSETS)), None)
+            if not url:
+                row["outcome"] = "Asset linked on another origin; unverified."
+                continue
+            final, data = get(url, row, asset=True)
+            if label.endswith("artwork"):
+                row["format"] = ("JPEG" if data.startswith(b"\xff\xd8\xff") else "PNG" if data.startswith(b"\x89PNG\r\n\x1a\n")
+                                 else "WebP" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else "unrecognized")
+            else:
+                row["format"] = ("HLS" if data.lstrip().startswith(b"#EXTM3U") else "DASH" if re.search(rb"<(?:[\w.-]+:)?MPD[\s>]", data[:16000]) else "unrecognized")
+                if row["format"] in ("HLS", "DASH"):
+                    row["keyOrProtectionMarker"] = bool(re.search(rb"^#EXT-X-(?:SESSION-)?KEY:|ContentProtection", data, re.M))
+                    row["jwtClaimLifetimeSeconds"] = lifetime(final) or lifetime(url)
+        report["outcome"] = "Sampled published pages; playback and session renewal remain unverified."
+    except Stop as exc:
+        report["outcome"] = str(exc)
+    except (ValueError, OSError, subprocess.TimeoutExpired, RecursionError):
+        report["outcome"] = "Unexpected document or transport format; raw details withheld."
+    print(json.dumps(report))
 
 
 if __name__ == "__main__":
     main()
-
 
 if __name__ != "__main__":
     import os
