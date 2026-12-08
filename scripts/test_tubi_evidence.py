@@ -6,20 +6,25 @@ https://github.com/yt-dlp/yt-dlp/blob/65bef5dc8cfe1776c4d79da35e439dbdbb13a708/y
 Every other request must come directly from the title metadata or its manifest.
 """
 import base64
+import ipaddress
 import json
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
+import time
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
+from urllib.request import getproxies
 
 
 SITE = "https://tubitv.com"
 SAMPLES = [("film", "movies", "100039332", "ghost-stories"), ("episode", "tv-shows", "200224039",
             "s01-e01-amanojaku-tonight-the-spirits-will-be-resurrected")]
-ORIGINS = ("tubitv.com", "tubi.tv", "akamaihd.net", "akamaized.net", "cloudfront.net", "fastly.net")
+FIRST_PARTY = ("tubitv.com", "tubi.tv")
+DNS_NAME = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 PROMO = re.compile(r"trailer|preview|advertis|teaser|promo", re.I)
 DRM = re.compile(r"widevine|playready|fairplay|sample-aes|urn:uuid", re.I)
 AD = re.compile(r"(?mi)^#EXT-X-(?:CUE-(?:IN|OUT)|SCTE35)|^#EXT-X-DATERANGE:.*(?:SCTE35|interstitial|CLASS=\"[^\"]*advert)")
@@ -35,11 +40,31 @@ def origin(url):
         return None
     try:
         p = urlsplit(url)
-        if p.scheme == "https" and p.port in (None, 443) and p.username is None and not p.fragment:
-            return next((d for d in ORIGINS if p.hostname == d or (p.hostname or "").endswith("." + d)), None)
+        if (p.scheme == "https" and p.port in (None, 443) and p.username is None and not p.fragment
+                and DNS_NAME.fullmatch(p.hostname or "")):
+            return p.hostname
     except ValueError:
         pass
     return None
+
+
+def first_party(host):
+    return any(host == d or (host or "").endswith("." + d) for d in FIRST_PARTY)
+
+
+def pin(host):
+    # Validate every resolution answer, then make curl use these exact addresses
+    # for both the TLS and HTTP connection. A proxy would resolve the name anew.
+    try:
+        results = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        ips = sorted({ipaddress.ip_address(r[4][0]) for r in results}, key=lambda x: (x.version, int(x)))
+    except (OSError, ValueError):
+        raise Stop("Asset or page host did not resolve.") from None
+    if not ips or any(not ip.is_global or ip.is_multicast or ip.is_reserved or
+                      (ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo)) for ip in ips):
+        raise Stop("Non-public DNS response.")
+    addresses = ",".join(str(ip) if ip.version == 4 else f"[{ip}]" for ip in ips)
+    return f"{host}:443:{addresses}"
 
 
 def kind(url):
@@ -47,23 +72,26 @@ def kind(url):
     if re.search(r"\.m3u8$", path): return "HLS"
     if re.search(r"\.mpd$", path): return "DASH"
     if re.search(r"\.(mp4|webm)$", path): return "single media file"
-    if origin(url) in ORIGINS[:2] and re.match(r"/(?:[a-z-]+/)?(?:movies|tv-shows|series)/", path):
+    if first_party(origin(url)) and re.match(r"/(?:[a-z-]+/)?(?:movies|tv-shows|series)/", path):
         return "Tubi title page"
     return "unclassified link"
 
 
 def get(url, row, purpose):
+    if any(getproxies().get(scheme) for scheme in ("https", "all")):
+        raise Stop("This runner uses a proxy; direct CDN address validation is unavailable.")
     with tempfile.TemporaryDirectory() as folder:
         body, headers = Path(folder, "body"), Path(folder, "headers")
         for _ in range(4):
-            family = origin(url)
-            if not family or (purpose == "page" and family not in ORIGINS[:2]):
+            host = origin(url)
+            if not host or (purpose == "page" and not first_party(host)):
                 raise Stop("Unverified HTTPS destination.")
             if urlsplit(url).hostname == "gdpr.tubi.tv":
                 raise Stop("Regional availability notice.")
-            row["origin"] = family
+            row["origin"] = host
             limit = {"page":6291456, "playlist":2097152, "segment":512}[purpose]
             command = [shutil.which("curl.exe") or shutil.which("curl") or "curl", "-q", "-s", "--globoff", "--proto", "=https",
+                       "--resolve", pin(host),
                        "--connect-timeout", "5", "--max-time", "20", "--max-filesize", str(limit),
                        "-D", str(headers), "-o", str(body), "-w", "%{http_code}\n%{redirect_url}"]
             if purpose == "segment":
@@ -73,6 +101,8 @@ def get(url, row, purpose):
             code, _, loc = p.stdout.partition(b"\n")
             status = int(code) if re.fullmatch(rb"\d{3}", code) else 0
             row.setdefault("http", []).append(status)
+            if status in (401, 403):
+                raise Stop(f"HTTP {status}; anonymous access rejected.")
             if p.returncode:
                 row["curlExit"] = p.returncode
                 raise Stop("Curl transport or response-size limit.")
@@ -147,12 +177,15 @@ def seconds(value):
     return sum(float(v or 0)*n for v,n in zip(m.groups(),(3600,60,1))) if m else None
 
 
-def jwt_lifetime(url):
-    for m in re.finditer(r"(?<![\w.-])[\w-]+\.([\w-]{1,8192})\.[\w-]+(?![\w.-])", unquote(url)):
+def jwt_timing(url):
+    for m in re.finditer(r"(?<![\w-])eyJ[\w-]{1,4096}\.([\w-]{1,8192})\.[\w-]+", unquote(url)):
         try:
             c = json.loads(base64.urlsafe_b64decode(m[1]+"="*(-len(m[1])%4)))
-            if isinstance(c, dict) and type(c.get("exp")) is int and type(c.get("iat")) is int and c["exp"] > c["iat"]:
-                return c["exp"]-c["iat"]
+            if isinstance(c, dict) and type(c.get("exp")) is int and 0 < c["exp"] < 32503680000:
+                timing = {"remainingSecondsAtProbe": c["exp"] - int(time.time())}
+                if type(c.get("iat")) is int and 0 < c["iat"] < c["exp"]:
+                    timing["issuedLifetimeSeconds"] = c["exp"] - c["iat"]
+                return timing
         except (ValueError, RecursionError):
             pass
     return None
@@ -212,13 +245,13 @@ def inspect(url, page, label, identifier, row):
     return candidates
 
 
-def playlist(url, report, source):
+def playlist(url, report, source, sample):
     def fetch(u, label, purpose):
-        row = {"step":label}
+        row = {"step":label, "sample":sample, "origin":origin(u), "jwtClaims":jwt_timing(u)}
         report["steps"].append(row)
         final, data = get(u, row, purpose)
-        if purpose != "segment":
-            row["jwtClaimLifetimeSeconds"] = jwt_lifetime(final) or jwt_lifetime(u)
+        if final != u:
+            row["redirectedJwtClaims"] = jwt_timing(final)
         return final, data, row
     final, data, row = fetch(url, "published-manifest", "playlist")
     row["association"] = source
@@ -250,10 +283,16 @@ def playlist(url, report, source):
         manifest = parse(data)
         row["format"] = "HLS"
     row["adMarkers"] = bool(AD.search(manifest))
-    if not row["adMarkers"]: raise Stop("HLS observed; server-side ad handling not established in this sample.")
     segment = next_uri(manifest.splitlines(),"#EXTINF:")
-    if not segment or "#EXT-X-BYTERANGE" in manifest: raise Stop("No standalone first media segment identified.")
-    _, first, row = fetch(urljoin(final,segment),"first-segment-prefix","segment")
+    if not segment: raise Stop("No first media segment identified.")
+    uri = urljoin(final,segment)
+    row["firstSegmentOrigin"] = origin(uri)
+    row["firstSegmentJwtClaims"] = jwt_timing(uri)
+    if "#EXT-X-BYTERANGE" in manifest:
+        row["sample"] = sample
+        row["segmentResult"] = "shared byte-range media; URI metadata only"
+        return
+    _, first, row = fetch(uri,"first-segment-prefix","segment")
     row["prefixBytes"] = len(first)
     row["format"] = ("MPEG-TS" if len(first)>376 and all(first[i]==0x47 for i in (0,188,376))
                      else "fragmented MP4" if first[4:8] in (b"styp",b"moof",b"ftyp") else "unrecognized")
@@ -269,13 +308,19 @@ def main():
                 report["steps"].append(row)
                 final, data = get(SITE+path,row,"page")
                 found = inspect(final,data,label,identifier,row)
-                candidates.extend(found)
-                if found: break
+                if found:
+                    row["resourceHosts"] = sorted({origin(c[0]) for c in found if origin(c[0])})
+                    available = [c for c in found if origin(c[0])]
+                    if not available: raise Stop("Associated resources did not expose a usable HTTPS hostname.")
+                    choice = next((c for c in available if c[2] in ("hlsv3","hlsv6","HLS")),available[0])
+                    candidates.append((label, choice))
+                    break
         if not candidates: raise Stop("No associated full-title manifest published by the sampled pages.")
-        available = [c for c in candidates if origin(c[0])]
-        if not available: raise Stop("Associated resources use unverified asset origins.")
-        url, association, _ = next((c for c in available if c[2] in ("hlsv3","hlsv6","HLS")),available[0])
-        playlist(url,report,association)
+        hosts = {origin(c[0]) for _, c in candidates}
+        if len(hosts) == 1 and first_party(next(iter(hosts))):
+            report["commonFirstPartyResourceHost"] = next(iter(hosts))
+        for label, (url, association, _) in candidates:
+            playlist(url,report,association,label)
         report["outcome"] = "Sampled original playback data. Runtime token renewal and device playback remain unverified."
     except Stop as exc: report["outcome"] = str(exc)
     except (ValueError, OSError, subprocess.TimeoutExpired, RecursionError):
