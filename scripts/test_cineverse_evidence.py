@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
@@ -307,9 +308,115 @@ def inspect(name, seeds):
     return report
 
 
-if __name__ == "__main__":
-    print(json.dumps({name: inspect(name, seeds) for name, seeds in SEEDS.items()}, indent=2))
+WATCH = {
+    "RetroCrush": "https://www.retrocrush.tv/watch/DMR00001415/The-Birth-of-Astro-Boy?vod_type=",
+    "Midnight Pulp": "https://www.midnightpulp.com/watch/TFD00001092/Santa-Claus-Conquers-the-Martians?vod_type=",
+}
+TITLE_FIELD = re.compile(r"stream|playback|contenturl|video_?url|media_?url|manifest|hls|dash|drm|"
+                         r"widevine|fairplay|playready|encrypt|license|licence|^free$|^avod$|vod_type|is_?premium", re.I)
+FLAG = re.compile(r"(?:true|false|yes|no|y|n|on|off|0|1|none|clear|encrypted|free|avod|svod|"
+                  r"hls|dash|widevine|fairplay|playready|aes-128|sample-aes)", re.I)
 
+
+def watch_evidence(page_url):
+    # These two titles were played signed out using the publisher's own Watch button.
+    report = {"requests": [], "titleFields": {}, "mediaSamples": []}
+    urls = []
+    def read(url, role):
+        status, mime, data = get(url)
+        report["requests"].append({"role": role, "host": public(url), "http": status, "mime": mime})
+        if status != 200:
+            raise Stop(f"{role} returned HTTP {status}; stopped.")
+        if mime == "text/html" and GATE.search(data[:65536].decode(errors="replace")):
+            raise Stop("Site returned an access gate.")
+        return data
+
+    def walk(value, path, depth=0):
+        if depth > 16:
+            return
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,55}", key):
+                    continue
+                # Exclude global client configuration and unrelated catalogue rows.
+                if key in {"urls", "dmsData", "genreData", "watchlistData", "chnData", "navdata",
+                           "cast_details", "subCategories", "relatedMovies", "recommendations"}:
+                    continue
+                where = (path + "." + key).strip(".")
+                if TITLE_FIELD.search(key):
+                    facts = {"type": type(child).__name__}
+                    if isinstance(child, bool) or child is None or (type(child) is int and child in (0, 1)):
+                        facts["value"] = child
+                    elif isinstance(child, str):
+                        if FLAG.fullmatch(child.strip()):
+                            facts["value"] = child.strip().lower()
+                        elif not child.strip():
+                            facts["empty"] = True
+                        elif public(child):
+                            facts["host"] = public(child)
+                        else:
+                            facts["mentions"] = sorted(set(re.findall(r"widevine|fairplay|playready|sample-aes|aes-128", child.lower())))
+                    elif isinstance(child, (list, dict)):
+                        facts["count"] = len(child)
+                    if len(report["titleFields"]) < 65:
+                        report["titleFields"].setdefault(where, facts)
+                if isinstance(child, str) and is_manifest(child) and not PRIVATE.search(key) and not re.search(r"trailer|preview|advert|test", where, re.I):
+                    urls.append(child)
+                else:
+                    walk(child, where, depth+1)
+        elif isinstance(value, list):
+            for child in value[:5]:
+                walk(child, path + "[]", depth+1)
+
+    try:
+        page = Page()
+        page.feed(read(page_url, "published-watch-page").decode(errors="replace"))
+        for raw in page.data:
+            try:
+                doc = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(doc, dict):
+                props = doc.get("props", {}).get("pageProps")
+                if isinstance(props, dict):
+                    report["pagePropsKeys"] = sorted(k for k in props if re.fullmatch(r"[a-zA-Z][a-zA-Z_]{0,42}", k)
+                                                     and not PRIVATE.search(k))[:60]
+                    walk(props, "")
+                elif doc.get("@type") == "VideoObject":
+                    walk(doc, "VideoObject")
+        urls.extend(urljoin(page_url, u) for u in page.media if is_manifest(urljoin(page_url, u)))
+        report["candidateManifestHosts"] = sorted({public(u) for u in urls})
+        # cdn.matchpoint.tv was independently returned by both public VOD catalogues in run 29.
+        def approved(url):
+            return media_host(url) or public(url) == "cdn.matchpoint.tv"
+        sampled_types = set()
+        for u in dict.fromkeys(urls):
+            kind = urlsplit(u).path.lower().rsplit(".", 1)[-1]
+            if kind in sampled_types or not approved(u) or PRIVATE.search(urlsplit(u).path):
+                continue
+            sampled_types.add(kind)
+            for _ in range(2):
+                data = read(u, "published-manifest")
+                info, child = manifest_kind(data)
+                report["mediaSamples"].append(info)
+                if not child or info.get("widevine") or info.get("otherKeyFormat"):
+                    break
+                u = urljoin(u, child)
+                if not is_manifest(u) or not approved(u) or PRIVATE.search(urlsplit(u).path):
+                    break
+        report["outcome"] = "Manifest sampled." if report["mediaSamples"] else "No approved literal title manifest observed."
+    except Stop as error:
+        report["outcome"] = str(error)
+    except (TypeError, ValueError, RecursionError, AttributeError):
+        report["outcome"] = "Unexpected public watch page structure."
+    return report
+
+
+if __name__ == "__main__":
+    if "--watch" in sys.argv[1:]:
+        print(json.dumps({name: watch_evidence(url) for name, url in WATCH.items()}, indent=2))
+    else:
+        print(json.dumps({name: inspect(name, seeds) for name, seeds in SEEDS.items()}, indent=2))
 
 if __name__ != "__main__":
     import os
@@ -319,6 +426,6 @@ if __name__ != "__main__":
     @unittest.skipUnless(os.environ.get("GITHUB_REF_NAME") == "spike-cineverse-vod", "Manual Cineverse feasibility branch")
     class CineverseEvidence(unittest.TestCase):
         def test_collect_public_evidence(self):
-            result = subprocess.run([sys.executable, __file__], capture_output=True, text=True, check=True)
+            result = subprocess.run([sys.executable, __file__, "--watch"], capture_output=True, text=True, check=True)
             for name, report in json.loads(result.stdout).items():
                 print("CINEVERSE_EVIDENCE " + name + " " + json.dumps(report, separators=(",", ":")), flush=True)
