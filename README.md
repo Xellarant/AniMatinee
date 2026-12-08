@@ -4,7 +4,7 @@ AniMatinee is an unofficial CloudStream extension repository for free, ad-suppor
 
 ## Install
 
-In CloudStream on Android or Android TV, open **Settings → Extensions → Add repository** and enter the shortcode or full URL for your channel.
+In CloudStream on Google TV, open **Settings → Extensions → Add repository** and enter the shortcode or full URL for your channel.
 
 | Channel | Shortcode | Repository URL |
 | --- | --- | --- |
@@ -17,10 +17,10 @@ Both channels are for use with the [official CloudStream app](https://github.com
 
 | Plugin | Release status | What needs verification |
 | --- | --- | --- |
-| PlutoTV | On-demand plugin in device testing | The US catalog returned four anime shelves. Both the sampled film and episode advertised AES-128 HLS. Phone and Google TV playback in CloudStream are pending. Titles rotate and availability varies by region. [Upstream PlutoTV module](https://github.com/Bnyro/GermanProviders/tree/2589f45f9cace1e01ac53d82a825a1a8d400b070/PlutoTV) |
+| PlutoTV | Dev v19 tested on Google TV | A tester installed v19 from Dev and played *Yowamushi Pedal*. Artwork was missing from title cards and previews. Those images still need a Google TV retest. The US catalog probe found four anime shelves, and its film and episode samples signaled AES-128 HLS. Titles rotate and availability varies by region. [Upstream PlutoTV module](https://github.com/Bnyro/GermanProviders/tree/2589f45f9cace1e01ac53d82a825a1a8d400b070/PlutoTV) |
 | Cineverse · RetroCrush and Midnight Pulp | Planned · Phase 3 | Verify anonymous VOD and the catalog API on each brand, then inspect the manifest for DRM. Clear HLS takes the shorter playback path. Budget separately for Widevine integration and device testing. Proceed with Widevine only if a genuine device challenge receives a usable license with **no cookie or authorization header**. A session or token requirement ends the spike. Keep mature titles and report the media types each catalog actually serves. |
 | RetroCrush distribution | Open question before Phase 3 | Check where the free, ad-supported linear channel appears in both Roku apps and whether both brands still have distinct, anonymously playable **on-demand** catalogs. Reports of a FAST channel moving between menus are insufficient to determine provider count. Register one provider if the catalogs have consolidated, or two in the same module if separate catalogs share a backend. [Roku channel report](https://www.reddit.com/r/retrocrush/comments/1uhym9d/how_to_keep_watching_the_retrocrush_channel_for/) |
-| Tubi | Planned · Phase 4 | Measure guest token lifetime first and test segment requests across expiry. A token lasting hours may cover an entire title. If expiry interrupts playback, use a segment-rewriting relay for the tokenized CDN paths and test continuation at the same position on phone and TV. Stop on required device attestation. The reference implementations call this mode *video via phone*. [M6+](https://github.com/aslafy-z/cloudstream-plugins/tree/main/plugins/M6Plus) · [france.tv](https://github.com/aslafy-z/cloudstream-plugins/tree/main/plugins/FranceTV) |
+| Tubi | Planned · Phase 4 | Measure guest token lifetime first and test segment requests across expiry. A token lasting hours may cover an entire title. If expiry interrupts playback, use a segment-rewriting relay for the tokenized CDN paths and test continuation at the same position on Google TV. Stop on required device attestation. The reference implementations call this mode *video via phone*. [M6+](https://github.com/aslafy-z/cloudstream-plugins/tree/main/plugins/M6Plus) · [france.tv](https://github.com/aslafy-z/cloudstream-plugins/tree/main/plugins/FranceTV) |
 | Miruro | Feasibility check before Phase 5 | Check ordinary anonymous access from the home catalog through playback. Record HTTP status, required header and cookie names (including any clearance cookie), and the first blocked step. Stop if the catalog or player requires an access challenge or a headless browser. For a publicly accessible integration, prefer Kotlin/JVM. QuickJS is an optional fallback. [Reference project](https://github.com/walterwhite-69/Miruro-API) |
 
 ## Developing a plugin
@@ -35,7 +35,7 @@ With a module present, run the following from the checkout using `gradlew.bat` o
 
 Each provider PR adds one module under `plugins/<Module>/`. Cineverse can register both brands from one module if the Phase 3 checks support it. Match the module’s `tvTypes` and `language` to the registered providers’ `supportedTypes` and `lang`. Use the service’s available region and the user’s language preference for requests. Each PR records the live `curl` evidence for its catalog, search, details, and playback responses, with token and cookie values removed. Stop and report a block or a headless-browser requirement before writing a parser.
 
-Record the CloudStream version, device and result for a phone and an Android TV using a D-pad. Cover repository installation and category placement, home, search, episode selection, playback and a user-visible error for unavailable content. The nightly health check runs `getMainPage` for merged providers and reports failures through GitHub issues. Playback and remote navigation still need device tests. [Health monitoring reference](https://github.com/admknight/CloudstreamExtensions)
+Test on Google TV using a D-pad and record the CloudStream version, device and results. Cover repository installation and category placement, home, search, episode selection, playback and a user-visible error for unavailable content. The nightly health check runs `getMainPage` for merged providers and reports failures through GitHub issues. [Health monitoring reference](https://github.com/admknight/CloudstreamExtensions)
 
 ## Releases and promotion
 

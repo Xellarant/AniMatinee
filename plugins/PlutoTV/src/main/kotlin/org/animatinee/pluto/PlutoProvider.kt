@@ -113,11 +113,13 @@ internal class PlutoProvider(
     private fun searchResult(title: PlutoTitle, animeIds: Set<String>): SearchResponse {
         val type = title.mediaType(animeIds)
         val url = Bookmark(title.type, title.id).url
-        return when (type) {
+        val result = when (type) {
             TvType.Anime, TvType.AnimeMovie -> newAnimeSearchResponse(title.name, url, type, fix = false)
             TvType.Movie -> newMovieSearchResponse(title.name, url, type, fix = false)
             else -> newTvSeriesSearchResponse(title.name, url, type, fix = false)
         }
+        result.posterUrl = title.posterUrl
+        return result
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -150,6 +152,7 @@ internal class PlutoProvider(
             val episodes = client.episodes(ref.titleId).map { item ->
                 newEpisode(ref.copy(episodeId = item.id).url, initializer = {
                     name = item.name
+                    posterUrl = item.posterUrl
                     season = item.season
                     episode = item.number
                     description = item.description
@@ -160,6 +163,8 @@ internal class PlutoProvider(
             // Pluto supplies season/episode numbers, but no verified dub/sub grouping.
             newTvSeriesLoadResponse(title.name, ref.url, type, episodes)
         }
+        result.posterUrl = title.posterUrl
+        result.backgroundPosterUrl = title.backgroundPosterUrl
         result.plot = title.description
         result.tags = listOfNotNull(title.genre)
         return result

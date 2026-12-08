@@ -6,7 +6,7 @@ version = 1
 cloudstream {
     description = "Pluto TV on-demand films and series, with anime shelves first"
     authors = listOf("AniMatinee", "Bnyro")
-    status = 3 // Beta while phone and TV playback are being verified.
+    status = 3 // Beta while Google TV acceptance testing is in progress.
     language = "en"
     tvTypes = listOf("Anime", "AnimeMovie", "Movie", "TvSeries")
 }
