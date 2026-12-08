@@ -1,331 +1,260 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Public guest playback evidence only. Run with Python 3.9+, curl and Node 20+.
-
-Source for canonical title GET and typed embedded resource mapping:
-https://github.com/yt-dlp/yt-dlp/blob/65bef5dc8cfe1776c4d79da35e439dbdbb13a708/yt_dlp/extractor/tubitv.py
-Every other request must come directly from the title metadata or its manifest.
-"""
-import base64
-import ipaddress
+"""Sample five public Tubi HTML documents. Standard library + curl; stdout is redacted JSON."""
 import json
 import re
 import shutil
-import socket
 import subprocess
 import tempfile
-import time
+from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote, urljoin, urlsplit
-from urllib.request import getproxies
+from urllib.parse import urljoin, urlsplit
 
 
 SITE = "https://tubitv.com"
-SAMPLES = [("film", "movies", "100039332", "ghost-stories"), ("episode", "tv-shows", "200224039",
-            "s01-e01-amanojaku-tonight-the-spirits-will-be-resurrected")]
-FIRST_PARTY = ("tubitv.com", "tubi.tv")
-DNS_NAME = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
-PROMO = re.compile(r"trailer|preview|advertis|teaser|promo", re.I)
-DRM = re.compile(r"widevine|playready|fairplay|sample-aes|urn:uuid", re.I)
-AD = re.compile(r"(?mi)^#EXT-X-(?:CUE-(?:IN|OUT)|SCTE35)|^#EXT-X-DATERANGE:.*(?:SCTE35|interstitial|CLASS=\"[^\"]*advert)")
-ASSIGNMENT = re.compile(r"(?:^|[;\s])window\.__data\s*=\s*")
+PAGES = {
+    "movies": "/movies",
+    "search": "/search/Ghost%20Stories",
+    "series": "/series/300016333/ghost-stories-dubbed",
+    "film": "/movies/100039332/ghost-stories",
+    "episode": "/tv-shows/200224039/s01-e01-amanojaku-tonight-the-spirits-will-be-resurrected",
+}
+ROUTE = re.compile(r"^/(movies|series|tv-shows)/[0-9]+/[a-z0-9][a-z0-9_-]*/?$", re.I)
+VOID = set("area base br col embed hr img input link meta param source track wbr".split())
+HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+MEDIA_TYPES = {"Movie", "TVSeries", "TVSeason", "TVEpisode", "VideoObject", "CreativeWorkSeries"}
+FIELDS = {"name", "headline", "description", "duration", "timeRequired", "genre", "category",
+          "contentRating", "seasonNumber", "episodeNumber", "numberOfSeasons", "numberOfEpisodes",
+          "partOfSeason", "partOfSeries", "containsSeason", "episode", "image", "thumbnailUrl"}
+EPISODE = re.compile(r"\b(?:S\d{1,3}\s*[:.\-]?\s*E\d{1,4}|Season\s+\d{1,3}(?:\s*[:,.-]?\s*Episode\s+\d{1,4})?)\b", re.I)
+GATE = re.compile(r"verify (?:that )?you are human|checking your browser|access denied|just a moment"
+                  r"|(?:must|need to|please) (?:sign|log) in to (?:watch|continue)"
+                  r"|not (?:currently )?available in (?:your|this) (?:region|country|area)", re.I)
 
 
 class Stop(Exception):
     pass
 
 
-def origin(url):
-    if not isinstance(url, str) or re.search(r'[\s"\\\x00-\x1f]', url):
+def label(value, limit=144):
+    if not isinstance(value, str):
         return None
+    value = " ".join(value.split())
+    if not value or re.search(r"(?i)://|www\.|mailto:|[?&][\w.-]+=|\S+@\S+\.\w+|[A-Za-z0-9_=-]{40,}|(?:^|\s)//?\S+", value):
+        return None
+    return value if len(value) <= limit else None
+
+
+def summary(value):
+    if not isinstance(value, str):
+        return None
+    words = value.split()
+    return label(" ".join(words[:14]) + ("…" if len(words) > 14 else ""))
+
+
+def keep(items, value):
+    if value and value not in items and len(items) < 2:
+        items.append(value)
+
+
+def shape(href):
     try:
-        p = urlsplit(url)
-        if (p.scheme == "https" and p.port in (None, 443) and p.username is None and not p.fragment
-                and DNS_NAME.fullmatch(p.hostname or "")):
-            return p.hostname
+        u = urlsplit(urljoin(SITE, href or ""))
+        if u.scheme == "https" and u.hostname in ("tubitv.com", "www.tubitv.com") and not u.username and u.port in (None, 443):
+            m = ROUTE.fullmatch(u.path)
+            if m:
+                return f"/{m[1].lower()}/<id>/<slug>"
     except ValueError:
         pass
     return None
 
 
-def first_party(host):
-    return any(host == d or (host or "").endswith("." + d) for d in FIRST_PARTY)
-
-
-def pin(host):
-    # Validate every resolution answer, then make curl use these exact addresses
-    # for both the TLS and HTTP connection. A proxy would resolve the name anew.
-    try:
-        results = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-        ips = sorted({ipaddress.ip_address(r[4][0]) for r in results}, key=lambda x: (x.version, int(x)))
-    except (OSError, ValueError):
-        raise Stop("Asset or page host did not resolve.") from None
-    if not ips or any(not ip.is_global or ip.is_multicast or ip.is_reserved or
-                      (ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo)) for ip in ips):
-        raise Stop("Non-public DNS response.")
-    addresses = ",".join(str(ip) if ip.version == 4 else f"[{ip}]" for ip in ips)
-    return f"{host}:443:{addresses}"
-
-
-def kind(url):
-    path = urlsplit(url).path.lower()
-    if re.search(r"\.m3u8$", path): return "HLS"
-    if re.search(r"\.mpd$", path): return "DASH"
-    if re.search(r"\.(mp4|webm)$", path): return "single media file"
-    if first_party(origin(url)) and re.match(r"/(?:[a-z-]+/)?(?:movies|tv-shows|series)/", path):
-        return "Tubi title page"
-    return "unclassified link"
-
-
-def get(url, row, purpose):
-    if any(getproxies().get(scheme) for scheme in ("https", "all")):
-        raise Stop("This runner uses a proxy; direct CDN address validation is unavailable.")
-    with tempfile.TemporaryDirectory() as folder:
-        body, headers = Path(folder, "body"), Path(folder, "headers")
-        for _ in range(4):
-            host = origin(url)
-            if not host or (purpose == "page" and not first_party(host)):
-                raise Stop("Unverified HTTPS destination.")
-            if urlsplit(url).hostname == "gdpr.tubi.tv":
-                raise Stop("Regional availability notice.")
-            row["origin"] = host
-            limit = {"page":6291456, "playlist":2097152, "segment":512}[purpose]
-            command = [shutil.which("curl.exe") or shutil.which("curl") or "curl", "-q", "-s", "--globoff", "--proto", "=https",
-                       "--resolve", pin(host),
-                       "--connect-timeout", "5", "--max-time", "20", "--max-filesize", str(limit),
-                       "-D", str(headers), "-o", str(body), "-w", "%{http_code}\n%{redirect_url}"]
-            if purpose == "segment":
-                command.extend(["--range", "0-511"])
-            p = subprocess.run(command + ["--config", "-"], input=f'url = "{url}"\n'.encode(),
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=25)
-            code, _, loc = p.stdout.partition(b"\n")
-            status = int(code) if re.fullmatch(rb"\d{3}", code) else 0
-            row.setdefault("http", []).append(status)
-            if status in (401, 403):
-                raise Stop(f"HTTP {status}; anonymous access rejected.")
-            if p.returncode:
-                row["curlExit"] = p.returncode
-                raise Stop("Curl transport or response-size limit.")
-            h, data = headers.read_bytes(), body.read_bytes()
-            if (re.search(rb"(?im)^x-amzn-waf-action:\s*(?:captcha|challenge)|^cf-mitigated:\s*challenge", h)
-                    or re.search(rb"(?i)awswafintegration|awswaf\.com|window\.gokuProps|cf-chl-|challenge-platform/|captcha-delivery.com|not currently available in your area|<title[^>]*>\s*(?:access denied|sign[ -]?in|log[ -]?in)", data[:500000])):
-                raise Stop("Regional, account or browser access gate.")
-            if 300 <= status < 400 and loc:
-                url = loc.decode()
-                continue
-            if status != (206 if purpose == "segment" else 200):
-                raise Stop("Public request rejected or expected partial-content response unavailable.")
-            if purpose == "segment" and not re.search(rb"(?im)^content-range:\s*bytes 0-(\d+)/(?:\d+|\*)\s*$", h):
-                raise Stop("Unsupported byte-range response.")
-            return url, data
-        raise Stop("Redirect limit.")
-
-
-class Scripts(HTMLParser):
+class Catalog(HTMLParser):
     def __init__(self):
-        super().__init__()
-        self.ld = []
-        self.state = None
-        self.mode = None
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.anchors = {}
+        self.types = Counter()
+        self.fields = set()
+        self.records = {}
+        self.ld_count = 0
+        self.visible = {"headings": [], "episodeLabels": [], "metadata": {}}
+        self.blocked = False
 
     def handle_starttag(self, tag, attrs):
-        if tag == "script":
-            a = dict(attrs)
-            self.mode = None if a.get("src") else (a.get("type") or "inline").lower()
+        a = dict(attrs)
+        hidden = bool(self.stack and self.stack[-1]["hidden"]) or tag in {"style", "template", "noscript"} or "hidden" in a or a.get("aria-hidden") == "true"
+        anchor = self.stack[-1]["anchor"] if self.stack and not hidden else None
+        heading = self.stack[-1]["heading"] if self.stack and not hidden else None
+        own = None
+        if tag == "a" and not hidden and (route := shape(a.get("href"))):
+            own = anchor = {"shape": route, "text": [], "labels": {}, "images": set()}
+            for key in ("title", "aria-label"):
+                if (v := label(a.get(key))):
+                    anchor["labels"]["a[" + key + "]"] = v
+        if tag in HEADINGS or tag == "title":
+            heading = []
+        if anchor and tag in {"img", "source"}:
+            for key, value in attrs:
+                if value and (key in {"src", "srcset", "data-src", "data-srcset"} or re.fullmatch(r"data-(?:lazy|original)(?:-src(?:set)?)?", key)):
+                    anchor["images"].add(tag + "[" + key + "]")
+            for key in ("alt", "title", "aria-label"):
+                if (v := label(a.get(key))):
+                    anchor["labels"].setdefault(tag + "[" + key + "]", v)
+        if tag == "meta" and not hidden:
+            prop = (a.get("property") or a.get("name") or "").lower()
+            value = a.get("content")
+            if value and prop in {"og:title", "og:description", "description", "og:image", "video:duration", "og:video:duration", "video:tag"}:
+                v = True if prop == "og:image" else (summary(value) if "description" in prop else label(value))
+                if v:
+                    self.visible["metadata"].setdefault(prop, v)
+        if tag not in VOID:
+            ld = tag == "script" and not a.get("src") and (a.get("type") or "").lower().split(";")[0].strip() == "application/ld+json"
+            self.stack.append({"tag": tag, "hidden": hidden or tag == "script", "anchor": anchor, "own": own,
+                               "heading": heading, "ld": [] if ld and not hidden else None})
+
+    def handle_data(self, text):
+        if not self.stack:
+            return
+        node = self.stack[-1]
+        if node["ld"] is not None:
+            node["ld"].append(text)
+        if node["hidden"]:
+            return
+        if GATE.search(text):
+            self.blocked = True
+        if node["anchor"]:
+            node["anchor"]["text"].append(text)
+        if node["heading"] is not None:
+            node["heading"].append(text)
+        if EPISODE.search(text):
+            keep(self.visible["episodeLabels"], label(text))
 
     def handle_endtag(self, tag):
-        if tag == "script": self.mode = None
+        if tag in VOID:
+            return
+        match = next((i for i in range(len(self.stack) - 1, -1, -1) if self.stack[i]["tag"] == tag), None)
+        if match is None:
+            return
+        for node in reversed(self.stack[match:]):
+            if node["ld"] is not None:
+                self.ld_count += 1
+                try:
+                    self.inspect_ld(json.loads("".join(node["ld"])))
+                except (ValueError, RecursionError):
+                    pass
+            if node["hidden"]:
+                continue
+            if node["tag"] in HEADINGS or node["tag"] == "title":
+                text = label(" ".join(node["heading"]))
+                if text:
+                    if node["tag"] == "title":
+                        self.visible["documentTitle"] = text
+                        self.blocked |= bool(re.match(r"^(?:sign[ -]?in|log[ -]?in|captcha|security check)\b", text, re.I))
+                    else:
+                        keep(self.visible["headings"], text)
+                        if node["anchor"]:
+                            node["anchor"]["labels"].setdefault("heading", text)
+            if node["own"]:
+                self.finish_anchor(node["own"])
+        del self.stack[match:]
 
-    def handle_data(self, data):
-        if self.mode == "application/ld+json":
-            try:
-                obj = json.loads(data)
-                nodes = obj.get("@graph", [obj]) if isinstance(obj, dict) else obj
-                if isinstance(nodes, list): self.ld.extend(x for x in nodes if isinstance(x, dict))
-            except (ValueError, RecursionError):
-                pass
-        elif self.mode:
-            match = ASSIGNMENT.search(data)
-            if match: self.state = data[match.end():]
+    def finish_anchor(self, card):
+        group = self.anchors.setdefault(card["shape"], {"count": 0, "labelSources": Counter(),
+                                                       "imageAttributes": Counter(), "examples": []})
+        group["count"] += 1
+        text = label(" ".join(card["text"]))
+        if text:
+            card["labels"]["a text"] = text
+        group["labelSources"].update(card["labels"].keys())
+        group["imageAttributes"].update(card["images"])
+        keep(group["examples"], card["labels"])
 
-
-# Parse the already published literal as an AST, never execute it. Navigate only
-# the source-documented video.byId[id] fields; omit dynamic JS expressions.
-AST = r"""
-const fs = require("fs"), acorn = require("internal/deps/acorn/acorn/dist/acorn");
-const src = fs.readFileSync(0, "utf8"), id = process.argv[1];
-const get = (o, k) => o?.type === "ObjectExpression" ?
-    o.properties.find(p => !p.computed && String(p.key?.name ?? p.key?.value) === k)?.value : undefined;
-const literal = n => n?.type === "Literal" ? n.value : undefined;
-try {
-    const root = acorn.parseExpressionAt(src,0,{ecmaVersion:"latest"});
-    const item = get(get(get(root,"video"),"byId"),id);
-    const resources = get(item,"video_resources");
-    const result = {itemFound: !!item, duration:literal(get(item,"duration")), policy:literal(get(item,"policy_match")),
-        resources: (resources?.elements || []).slice(0,64).map(r => ({
-            type:literal(get(r,"type")), url:literal(get(get(r,"manifest"),"url"))
-        }))};
-    process.stdout.write(JSON.stringify(result));
-} catch { process.stdout.write("{}"); }
-"""
-
-
-def seconds(value):
-    if type(value) in (float, int) and 0 < value < 86400:
-        return float(value)
-    m = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", str(value), re.I)
-    return sum(float(v or 0)*n for v,n in zip(m.groups(),(3600,60,1))) if m else None
-
-
-def jwt_timing(url):
-    for m in re.finditer(r"(?<![\w-])eyJ[\w-]{1,4096}\.([\w-]{1,8192})\.[\w-]+", unquote(url)):
-        try:
-            c = json.loads(base64.urlsafe_b64decode(m[1]+"="*(-len(m[1])%4)))
-            if isinstance(c, dict) and type(c.get("exp")) is int and 0 < c["exp"] < 32503680000:
-                timing = {"remainingSecondsAtProbe": c["exp"] - int(time.time())}
-                if type(c.get("iat")) is int and 0 < c["iat"] < c["exp"]:
-                    timing["issuedLifetimeSeconds"] = c["exp"] - c["iat"]
-                return timing
-        except (ValueError, RecursionError):
-            pass
-    return None
-
-
-def inspect(url, page, label, identifier, row):
-    parser = Scripts()
-    parser.feed(page.decode("utf-8", "replace"))
-    candidates = []
-    state = {}
-    if parser.state:
-        node = shutil.which("node")
-        if node:
-            run = subprocess.run([node, "--expose-internals", "-e", AST, identifier], input=parser.state.encode(),
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12)
-            if run.stdout: state = json.loads(run.stdout)
-    rows = state.get("resources", [])
-    types = [r.get("type") for r in rows if isinstance(r.get("type"), str)]
-    row.update(stateAssignment=bool(parser.state), selectedStateItem=bool(state.get("itemFound")),
-               resourceCount=len(rows), resourceTypes=sorted({t if t in ("hlsv3","hlsv6","dash") else
-                       "protected" if DRM.search(t) else "other" for t in types}))
-    if state.get("policy") is False: raise Stop("Title unavailable under the published playback policy.")
-    if any(DRM.search(t) for t in types): raise Stop("Protected resources advertised for the selected title.")
-    for r in rows:
-        if r.get("type") in ("hlsv3","hlsv6","dash") and isinstance(r.get("url"), str):
-            candidates.append((urljoin(url, r["url"]), "selected title's published resource", r["type"]))
-    def typed(obj, expected):
-        t = obj.get("@type")
-        return t == expected or (isinstance(t, list) and expected in t)
-    title_type = "Movie" if label == "film" else "TVEpisode"
-    titles = [o for o in parser.ld if typed(o, title_type)]
-    matching = [o for o in titles if any(re.search(r"(?<!\d)"+identifier+r"(?!\d)", str(o.get(k, ""))) for k in ("url","@id","identifier"))]
-    titles = matching or (titles if len(titles) == 1 else [])
-    def members(v): return v if isinstance(v, list) else [v] if v else []
-    def reference(v): return v.get("@id") if isinstance(v, dict) else v
-    videos = [o for o in parser.ld if typed(o,"VideoObject")]
-    for title in titles:
-        videos.extend(o for o in members(title.get("video")) if isinstance(o, dict) and typed(o,"VideoObject") and o not in videos)
-    row["jsonLd"] = []
-    for v in videos[:8]:
-        link = v.get("contentUrl")
-        if not isinstance(link, str): continue
-        u = urljoin(url, link)
-        vid = v.get("@id")
-        trailer = any(v == t or (vid and vid == reference(t)) for title in titles for t in members(title.get("trailer")))
-        linked = any(v == t or (vid and vid == reference(t)) for title in titles for t in members(title.get("video")))
-        duration = seconds(v.get("duration"))
-        lengths = [seconds(x.get("duration")) for x in titles] + [seconds(state.get("duration"))]
-        full_duration = bool(duration and duration >= 600 and any(n and abs(duration-n) <= max(5,n*.01) for n in lengths))
-        promo = trailer or any(PROMO.search(str(v.get(k,""))) for k in ("name","description")) or PROMO.search(urlsplit(u).path)
-        associated = bool(titles or state.get("itemFound")) and bool(linked or full_duration) and not promo
-        media_kind = kind(u)
-        row["jsonLd"].append(dict(kind=media_kind, origin=origin(u) or "external", titleVideoRelation=bool(linked),
-                                  trailerOrPromo=bool(promo), durationMatched=full_duration, accepted=associated))
-        if associated and media_kind in ("HLS","DASH"):
-            candidates.append((u,"associated JSON-LD full title",media_kind))
-    return candidates
+    def inspect_ld(self, value):
+        if isinstance(value, list):
+            for child in value:
+                self.inspect_ld(child)
+        elif isinstance(value, dict):
+            types = value.get("@type", [])
+            for typ in types if isinstance(types, list) else [types]:
+                if not isinstance(typ, str):
+                    continue
+                typ = typ.rsplit("/", 1)[-1]
+                if not re.fullmatch("[A-Za-z][A-Za-z0-9]{0,32}", typ):
+                    continue
+                self.types[typ] += 1
+                if typ not in MEDIA_TYPES:
+                    continue
+                row = {}
+                for key in sorted(FIELDS.intersection(value)):
+                    field = value[key]
+                    self.fields.add(typ + "." + key)
+                    if key in {"image", "thumbnailUrl", "partOfSeason", "partOfSeries", "containsSeason", "episode"}:
+                        if isinstance(field, dict):
+                            for sub in ("@type", "name", "seasonNumber", "episodeNumber", "url", "contentUrl"):
+                                if sub in field:
+                                    self.fields.add(typ + "." + key + "." + sub)
+                                    if sub in {"name", "seasonNumber", "episodeNumber"}:
+                                        nested = field[sub]
+                                        if type(nested) is int or label(nested):
+                                            row[key + "." + sub] = nested if type(nested) is int else label(nested)
+                        continue
+                    if key == "description":
+                        sample = summary(field)
+                    elif isinstance(field, list):
+                        sample = [label(v) for v in field[:3] if label(v)]
+                    else:
+                        sample = field if type(field) is int else label(field)
+                    if sample is not None and sample != []:
+                        row[key] = sample
+                if row:
+                    keep(self.records.setdefault(typ, []), row)
+            for child in value.values():
+                if isinstance(child, (list, dict)):
+                    self.inspect_ld(child)
 
 
-def playlist(url, report, source, sample):
-    def fetch(u, label, purpose):
-        row = {"step":label, "sample":sample, "origin":origin(u), "jwtClaims":jwt_timing(u)}
-        report["steps"].append(row)
-        final, data = get(u, row, purpose)
-        if final != u:
-            row["redirectedJwtClaims"] = jwt_timing(final)
-        return final, data, row
-    final, data, row = fetch(url, "published-manifest", "playlist")
-    row["association"] = source
-    if b"ContentProtection" in data or DRM.search(data[:500000].decode("utf-8","replace")):
-        raise Stop("Protected playback manifest.")
-    if b"<MPD" in data[:16000]:
-        row["format"] = "DASH"
-        raise Stop("DASH manifest observed; ad handling and segment selection are unverified.")
-    def parse(data):
-        text = data.decode("utf-8-sig","replace").strip()
-        if not text.startswith("#EXTM3U"): raise Stop("Expected HLS playlist.")
-        for line in text.splitlines():
-            if re.match(r"^#EXT-X-(?:SESSION-)?KEY:", line) and not re.search(r"(?:^|[:,])METHOD=NONE(?:,|$)",line):
-                raise Stop("Encrypted or DRM-signaled HLS.")
-        return text
-    def next_uri(lines, prefix):
-        pending = False
-        for line in lines:
-            line = line.strip()
-            if line.startswith(prefix): pending = True
-            elif pending and line and not line.startswith("#"):
-                return line
-        return None
-    manifest = parse(data)
-    row["format"] = "HLS"
-    variant = next_uri(manifest.splitlines(),"#EXT-X-STREAM-INF:")
-    if variant:
-        final, data, row = fetch(urljoin(final,variant),"first-declared-variant","playlist")
-        manifest = parse(data)
-        row["format"] = "HLS"
-    row["adMarkers"] = bool(AD.search(manifest))
-    segment = next_uri(manifest.splitlines(),"#EXTINF:")
-    if not segment: raise Stop("No first media segment identified.")
-    uri = urljoin(final,segment)
-    row["firstSegmentOrigin"] = origin(uri)
-    row["firstSegmentJwtClaims"] = jwt_timing(uri)
-    if "#EXT-X-BYTERANGE" in manifest:
-        row["sample"] = sample
-        row["segmentResult"] = "shared byte-range media; URI metadata only"
-        return
-    _, first, row = fetch(uri,"first-segment-prefix","segment")
-    row["prefixBytes"] = len(first)
-    row["format"] = ("MPEG-TS" if len(first)>376 and all(first[i]==0x47 for i in (0,188,376))
-                     else "fragmented MP4" if first[4:8] in (b"styp",b"moof",b"ftyp") else "unrecognized")
+def fetch(path, row):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = Path(tmp, "headers")
+        p = subprocess.run([shutil.which("curl.exe") or shutil.which("curl") or "curl", "-q", "-s", "--globoff",
+                            "--proto", "=https", "--connect-timeout", "6", "--max-time", "25", "--max-filesize", "8388608",
+                            "-D", str(headers), "-w", "\n%{http_code}", SITE + path], capture_output=True, timeout=28)
+        body, _, tail = p.stdout.rpartition(b"\n")
+        status = int(tail) if re.fullmatch(rb"[0-9]{3}", tail) else 0
+        row["http"] = status
+        if p.returncode:
+            raise Stop("Transport or response size limit.")
+        if status != 200:
+            raise Stop("Public HTML request returned a redirect or unsuccessful status.")
+        if re.search(rb"(?im)^(?:cf-mitigated:\s*challenge|x-amzn-waf-action:\s*(?:challenge|captcha))", headers.read_bytes()):
+            raise Stop("Browser verification or access challenge.")
+        if not re.search(rb"(?i)<(?:!doctype html|html)(?:\s|>)", body[:4096]):
+            raise Stop("Expected a public HTML document.")
+        return body.decode("utf-8", "replace")
 
 
 def main():
-    report = {"source":"Tubi","steps":[]}
+    report = {"pages": []}
     try:
-        candidates = []
-        for label, resource, identifier, slug in SAMPLES:
-            for shape, path in (("published",f"/{resource}/{identifier}/{slug}"), ("canonical",f"/{resource}/{identifier}/")):
-                row = {"step":f"{label}-{shape}"}
-                report["steps"].append(row)
-                final, data = get(SITE+path,row,"page")
-                found = inspect(final,data,label,identifier,row)
-                if found:
-                    row["resourceHosts"] = sorted({origin(c[0]) for c in found if origin(c[0])})
-                    available = [c for c in found if origin(c[0])]
-                    if not available: raise Stop("Associated resources did not expose a usable HTTPS hostname.")
-                    choice = next((c for c in available if c[2] in ("hlsv3","hlsv6","HLS")),available[0])
-                    candidates.append((label, choice))
-                    break
-        if not candidates: raise Stop("No associated full-title manifest published by the sampled pages.")
-        hosts = {origin(c[0]) for _, c in candidates}
-        if len(hosts) == 1 and first_party(next(iter(hosts))):
-            report["commonFirstPartyResourceHost"] = next(iter(hosts))
-        for label, (url, association, _) in candidates:
-            playlist(url,report,association,label)
-        report["outcome"] = "Sampled original playback data. Runtime token renewal and device playback remain unverified."
-    except Stop as exc: report["outcome"] = str(exc)
-    except (ValueError, OSError, subprocess.TimeoutExpired, RecursionError):
-        report["outcome"] = "Unexpected transport or document format; raw details withheld."
-    print(json.dumps(report))
+        for name, route in PAGES.items():
+            row = {"page": name}
+            report["pages"].append(row)
+            parser = Catalog()
+            parser.feed(fetch(route, row))
+            parser.close()
+            if parser.blocked:
+                raise Stop("Public page indicates an account, regional or browser access gate.")
+            if not parser.anchors and not parser.types:
+                raise Stop("No public catalog anchors or typed JSON-LD on this page.")
+            row.update(anchors=parser.anchors, jsonLd={"scripts": parser.ld_count, "types": parser.types,
+                      "fieldPaths": sorted(parser.fields), "examples": parser.records}, visible=parser.visible)
+        report["outcome"] = "completed"
+    except Stop as error:
+        report["outcome"] = str(error)
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        report["outcome"] = "Unexpected document or transport failure."
+    print(json.dumps(report, ensure_ascii=True))
 
 
 if __name__ == "__main__":
@@ -340,4 +269,4 @@ if __name__ != "__main__":
     class TubiEvidence(unittest.TestCase):
         def test_collect_public_evidence(self):
             result = subprocess.run([sys.executable, __file__], capture_output=True, text=True, check=True)
-            print("TUBI_EVIDENCE " + json.dumps(json.loads(result.stdout), separators=(",", ":")), flush=True)
+            print("TUBI_CATALOG_EVIDENCE " + json.dumps(json.loads(result.stdout), separators=(",", ":")), flush=True)
