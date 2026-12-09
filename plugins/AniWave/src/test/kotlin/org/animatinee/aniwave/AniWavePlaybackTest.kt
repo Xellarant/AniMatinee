@@ -2,6 +2,10 @@
 package org.animatinee.aniwave
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -22,6 +26,46 @@ class AniWavePlaybackTest {
         val payload = "%.@.null,null,null,null,null,null,null,[1,null,[],null,null,null,false,$quoted]]"
         val attribute = payload.replace("&", "&amp;").replace("\"", "&quot;")
         return """<c-wiz data-p="$attribute"></c-wiz>"""
+    }
+
+    @Test(timeout = 30_000)
+    fun guestPagesAndBothPlaybackQualitiesUseTheSameUserAgent() = runBlocking {
+        val expectedAgent = "AniMatinee-AniWave/1.0 (CloudStream)"
+        val pages = mapOf(
+            "/episode" to watchPage(player),
+            "/player" to playerPage("""{"streamingData":{"formats":[
+                {"url":"$cdn?sd","mimeType":"video/mp4","audioChannels":2,"height":360},
+                {"url":"$cdn?hd","mimeType":"video/mp4","audioChannels":2,"height":720}
+            ]}}"""),
+        )
+        val requests = ConcurrentLinkedQueue<Pair<String, String?>>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        try {
+            for ((path, html) in pages) {
+                server.createContext(path) { exchange ->
+                    requests.add(exchange.requestURI.path to exchange.requestHeaders.getFirst("User-Agent"))
+                    val bytes = html.toByteArray()
+                    exchange.sendResponseHeaders(200, bytes.size.toLong())
+                    exchange.responseBody.use { it.write(bytes) }
+                }
+            }
+            server.start()
+            val paths = mapOf(episode to "/episode", player to "/player")
+            val provider = AniWaveProvider { url ->
+                aniWaveGuestPage("http://127.0.0.1:${server.address.port}${paths.getValue(url)}")
+            }
+            val links = mutableListOf<ExtractorLink>()
+            assertTrue(provider.loadLinks(episode, false, { error("Unexpected subtitle") }, { links.add(it) }))
+
+            assertEquals(listOf("/episode" to expectedAgent, "/player" to expectedAgent), requests.toList())
+            val formats = links.sortedBy { it.quality }.map { it.quality to it.url }
+            assertEquals(listOf(360 to "$cdn?sd", 720 to "$cdn?hd"), formats)
+            for (link in links) {
+                assertEquals("User-Agent for ${link.quality}p", expectedAgent, link.headers["User-Agent"])
+            }
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test
