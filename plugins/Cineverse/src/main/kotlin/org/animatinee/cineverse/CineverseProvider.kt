@@ -75,7 +75,7 @@ internal class CineverseProvider(
     override var lang = "en"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.AnimeMovie)
     override val hasMainPage = true
-    override val mainPage = mainPageOf("catalog" to "On demand")
+    override val mainPage = mainPageOf("catalog" to "Catalog preview (website playback)")
     override val hasDownloadSupport = false
     override val hasChromecastSupport = false
 
@@ -149,5 +149,5 @@ internal class CineverseProvider(
 
     override suspend fun loadLinks(
         data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit,
-    ): Boolean = throw ErrorLoadingException("$name playback is unavailable in this preview build.")
+    ): Boolean = throw ErrorLoadingException("This is a catalog preview. For playback options, visit the $name website.")
 }
