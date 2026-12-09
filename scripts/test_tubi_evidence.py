@@ -1,260 +1,215 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Sample five public Tubi HTML documents. Standard library + curl; stdout is redacted JSON."""
+"""Inspect two published Tubi title pages and their unmodified HLS without calling an ad service."""
 import json
 import re
 import shutil
 import subprocess
 import tempfile
-from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 
-SITE = "https://tubitv.com"
-PAGES = {
-    "movies": "/movies",
-    "search": "/search/Ghost%20Stories",
-    "series": "/series/300016333/ghost-stories-dubbed",
-    "film": "/movies/100039332/ghost-stories",
-    "episode": "/tv-shows/200224039/s01-e01-amanojaku-tonight-the-spirits-will-be-resurrected",
+PAGES = [
+    ("film", "100039332", "https://tubitv.com/movies/100039332/ghost-stories"),
+    ("episode", "200224039", "https://tubitv.com/tv-shows/200224039/s01-e01-amanojaku-tonight-the-spirits-will-be-resurrected"),
+]
+MEDIA_HOSTS = {"nc-fa.tubi.video", "nc-cf.tubi.video"}
+ASSIGN = re.compile(r"(?:^|[;\s])window\.__data\s*=\s*")
+SIGNALS = {
+    "cue": r"^#EXT-X-CUE-(?:IN|OUT)\b",
+    "scte35": r"^#(?:EXT-OATCLS-SCTE35|EXT-X-SCTE35|EXT-X-SPLICEPOINT-SCTE35)\b",
+    "adDateRange": r"^#EXT-X-DATERANGE:.*(?:SCTE35|interstitial|CLASS=\"[^\"]*advert)",
+    "discontinuity": r"^#EXT-X-DISCONTINUITY$",
 }
-ROUTE = re.compile(r"^/(movies|series|tv-shows)/[0-9]+/[a-z0-9][a-z0-9_-]*/?$", re.I)
-VOID = set("area base br col embed hr img input link meta param source track wbr".split())
-HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
-MEDIA_TYPES = {"Movie", "TVSeries", "TVSeason", "TVEpisode", "VideoObject", "CreativeWorkSeries"}
-FIELDS = {"name", "headline", "description", "duration", "timeRequired", "genre", "category",
-          "contentRating", "seasonNumber", "episodeNumber", "numberOfSeasons", "numberOfEpisodes",
-          "partOfSeason", "partOfSeries", "containsSeason", "episode", "image", "thumbnailUrl"}
-EPISODE = re.compile(r"\b(?:S\d{1,3}\s*[:.\-]?\s*E\d{1,4}|Season\s+\d{1,3}(?:\s*[:,.-]?\s*Episode\s+\d{1,4})?)\b", re.I)
-GATE = re.compile(r"verify (?:that )?you are human|checking your browser|access denied|just a moment"
-                  r"|(?:must|need to|please) (?:sign|log) in to (?:watch|continue)"
-                  r"|not (?:currently )?available in (?:your|this) (?:region|country|area)", re.I)
 
 
 class Stop(Exception):
     pass
 
 
-def label(value, limit=144):
-    if not isinstance(value, str):
-        return None
-    value = " ".join(value.split())
-    if not value or re.search(r"(?i)://|www\.|mailto:|[?&][\w.-]+=|\S+@\S+\.\w+|[A-Za-z0-9_=-]{40,}|(?:^|\s)//?\S+", value):
-        return None
-    return value if len(value) <= limit else None
+def fetch(url, allowed, row, byte_range=None):
+    p = urlsplit(url)
+    if (p.scheme != "https" or p.hostname not in allowed or p.port not in (443, None)
+            or p.username is not None or p.password is not None or p.fragment
+            or re.search(r'[\s"\\\x00-\x1f]', url)):
+        raise Stop("Unexpected public origin or URL format.")
+    with tempfile.TemporaryDirectory() as tmp:
+        body, hdr = Path(tmp, "body"), Path(tmp, "headers")
+        cmd = [shutil.which("curl.exe") or shutil.which("curl") or "curl", "-q", "-s", "--globoff",
+               "--proto", "=https", "--connect-timeout", "5", "--max-time", "20",
+               "--max-filesize", "512" if byte_range else "6291456",
+               "-o", str(body), "-D", str(hdr), "-w", "%{http_code}", "--config", "-"]
+        if byte_range:
+            cmd.extend(["--range", f"{byte_range[0]}-{byte_range[1]}"])
+        proc = subprocess.run(cmd, input=('url = "' + url + '"\n').encode(), stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=24)
+        code = int(proc.stdout) if re.fullmatch(rb"\d{3}", proc.stdout) else 0
+        row["http"] = code
+        if proc.returncode or code != (206 if byte_range else 200):
+            raise Stop(f"Ordinary curl returned HTTP {code} or failed.")
+        data, headers = body.read_bytes(), hdr.read_bytes()
+        if re.search(rb"(?im)^x-amzn-waf-action:\s*(?:captcha|challenge)|^cf-mitigated:\s*challenge", headers):
+            raise Stop("Access challenge.")
+        if byte_range:
+            m = re.search(rb"(?im)^content-range:\s*bytes (\d+)-(\d+)/(\d+|\*)\s*$", headers)
+            if (not m or (int(m[1]), int(m[2])) != byte_range or len(data) != byte_range[1] - byte_range[0] + 1):
+                raise Stop("Incomplete or mismatched byte range.")
+        return data
 
 
-def summary(value):
-    if not isinstance(value, str):
-        return None
-    words = value.split()
-    return label(" ".join(words[:14]) + ("…" if len(words) > 14 else ""))
+class State(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.inline = False
+        self.data = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self.inline = not dict(attrs).get("src")
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.inline = False
+
+    def handle_data(self, raw):
+        match = ASSIGN.search(raw) if self.inline else None
+        if match:
+            self.data = raw[match.end():]
 
 
-def keep(items, value):
-    if value and value not in items and len(items) < 2:
-        items.append(value)
+# Read published literals as syntax, never execute the page. Report values only for
+# explicitly numeric timing fields. Request URLs stay between this process and curl.
+INSPECT = r"""
+const fs=require('fs'), acorn=require('internal/deps/acorn/acorn/dist/acorn');
+const root=acorn.parseExpressionAt(fs.readFileSync(0,'utf8'),0,{ecmaVersion:'latest'});
+const entries=n=>(n?.type==='ObjectExpression'?n.properties:[]).filter(p=>!p.computed && p.key)
+  .map(p=>[String(p.key.name ?? p.key.value),p.value]);
+const get=(n,k)=>entries(n).find(p=>p[0]===k)?.[1];
+const val=n=>n?.type==='Literal'?n.value:undefined;
+const item=get(get(get(root,'video'),'byId'),process.argv[1]);
+const rows=[], ads=/^(?:ads?|ad[BsMPTUSCF][A-Z_a-z]*|ad_[a-z0-9_]+|advert[a-z0-9_]*|pre_?rolls?|mid_?rolls?|post_?rolls?|breaks?|break_?points?|cue_?points?|ssai|csai|vmap|vast|ima|scte35)$/;
+const childName=k=>k.replace(/([a-z])([A-Z])/g,'$1_$2').toLowerCase();
+const timing=/^(?:start|end|offset|time|timestamp|position|duration|start_time|end_time|start_offset|offset_seconds|time_offset|elapsed_time|break_time)$/;
+const scheduling=/break|roll|offset|cuepoint|cue_point|schedule|position|duration/i;
+function inspect(n,path,depth=0,ad=false) {
+  if (!n || depth>5 || rows.length>=72) return;
+  for(const [key,child] of entries(n)) {
+    if(!/^[A-Za-z][A-Za-z0-9_]{0,42}$/.test(key)) continue;
+    const named=ads.test(key)||ads.test(childName(key));
+    const safeChild=ad && (timing.test(childName(key)) || /^(?:enabled|type|url|urls|tag|id|xml|pods?|slots?|schedules?|markers?)$/.test(childName(key)));
+    if(!named&&!safeChild) continue;
+    const p=path+'.'+key, v=val(child);
+    const field={path:p,kind:child.type==='ArrayExpression'?'array':child.type==='ObjectExpression'?'object':typeof v};
+    if(child.type==='ArrayExpression') {
+      const elems=child.elements.filter(Boolean);
+      field.count=elems.length;
+      if(scheduling.test(key)&&elems.length && elems.every(x=>Number.isFinite(val(x))&&val(x)>=0&&val(x)<86400000))
+        field.firstTimingValues=elems.slice(0,3).map(val);
+      if(elems[0]) inspect(elems[0],p+'[]',depth+1,true);
+    } else if(child.type==='ObjectExpression') {
+      field.propertyCount=entries(child).length;
+      inspect(child,p,depth+1,true);
+    } else if(typeof v==='boolean') field.enabled=v;
+    else if(typeof v==='number' && timing.test(childName(key)) && v>=0 && v<86400000) field.timingValue=v;
+    else if(typeof v==='string') field.nonempty=!!v;
+    rows.push(field);
+  }
+}
+inspect(item,'selectedTitle');
+const resources=get(item,'video_resources')?.elements||[];
+for(const r of resources) inspect(r,'selectedTitle.video_resources[]');
+// Distinguish application-wide ad configuration from evidence specific to this title.
+inspect(root,'application');
+const hls=resources.find(r=>val(get(r,'type'))==='hlsv6');
+process.stdout.write(JSON.stringify({found:!!item,policy:val(get(item,'policy_match')),
+  adFields:rows, media:val(get(get(hls,'manifest'),'url'))}));
+"""
 
 
-def shape(href):
-    try:
-        u = urlsplit(urljoin(SITE, href or ""))
-        if u.scheme == "https" and u.hostname in ("tubitv.com", "www.tubitv.com") and not u.username and u.port in (None, 443):
-            m = ROUTE.fullmatch(u.path)
-            if m:
-                return f"/{m[1].lower()}/<id>/<slug>"
-    except ValueError:
-        pass
+def lines_of(body):
+    lines = body.decode("utf-8-sig").strip().splitlines()
+    if not lines or lines[0].strip() != "#EXTM3U":
+        raise Stop("Unexpected playlist format.")
+    for line in lines:
+        if (line.startswith(("#EXT-X-KEY:", "#EXT-X-SESSION-KEY:"))
+                and not re.search(r"(?:^|[:,])METHOD=NONE(?:,|$)", line)):
+            raise Stop("Encrypted playlist; stopped before requesting media.")
+    return [line.strip() for line in lines]
+
+
+def first_range(lines):
+    media = False
+    bounds = None
+    for line in lines:
+        if line.startswith("#EXTINF:"):
+            media = True
+        if media and line.startswith("#EXT-X-BYTERANGE:"):
+            m = re.fullmatch(r"#EXT-X-BYTERANGE:(\d+)@(\d+)", line)
+            if not m or not 0 < int(m[1]) < 2**61 or not 0 <= int(m[2]) < 2**61:
+                return None
+            size, offset = int(m[1]), int(m[2])
+            bounds = (offset, offset + min(512, size) - 1)
+        if media and line and not line.startswith("#"):
+            return (line, bounds) if bounds else None
     return None
 
 
-class Catalog(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.stack = []
-        self.anchors = {}
-        self.types = Counter()
-        self.fields = set()
-        self.records = {}
-        self.ld_count = 0
-        self.visible = {"headings": [], "episodeLabels": [], "metadata": {}}
-        self.blocked = False
-
-    def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
-        hidden = bool(self.stack and self.stack[-1]["hidden"]) or tag in {"style", "template", "noscript"} or "hidden" in a or a.get("aria-hidden") == "true"
-        anchor = self.stack[-1]["anchor"] if self.stack and not hidden else None
-        heading = self.stack[-1]["heading"] if self.stack and not hidden else None
-        own = None
-        if tag == "a" and not hidden and (route := shape(a.get("href"))):
-            own = anchor = {"shape": route, "text": [], "labels": {}, "images": set()}
-            for key in ("title", "aria-label"):
-                if (v := label(a.get(key))):
-                    anchor["labels"]["a[" + key + "]"] = v
-        if tag in HEADINGS or tag == "title":
-            heading = []
-        if anchor and tag in {"img", "source"}:
-            for key, value in attrs:
-                if value and (key in {"src", "srcset", "data-src", "data-srcset"} or re.fullmatch(r"data-(?:lazy|original)(?:-src(?:set)?)?", key)):
-                    anchor["images"].add(tag + "[" + key + "]")
-            for key in ("alt", "title", "aria-label"):
-                if (v := label(a.get(key))):
-                    anchor["labels"].setdefault(tag + "[" + key + "]", v)
-        if tag == "meta" and not hidden:
-            prop = (a.get("property") or a.get("name") or "").lower()
-            value = a.get("content")
-            if value and prop in {"og:title", "og:description", "description", "og:image", "video:duration", "og:video:duration", "video:tag"}:
-                v = True if prop == "og:image" else (summary(value) if "description" in prop else label(value))
-                if v:
-                    self.visible["metadata"].setdefault(prop, v)
-        if tag not in VOID:
-            ld = tag == "script" and not a.get("src") and (a.get("type") or "").lower().split(";")[0].strip() == "application/ld+json"
-            self.stack.append({"tag": tag, "hidden": hidden or tag == "script", "anchor": anchor, "own": own,
-                               "heading": heading, "ld": [] if ld and not hidden else None})
-
-    def handle_data(self, text):
-        if not self.stack:
-            return
-        node = self.stack[-1]
-        if node["ld"] is not None:
-            node["ld"].append(text)
-        if node["hidden"]:
-            return
-        if GATE.search(text):
-            self.blocked = True
-        if node["anchor"]:
-            node["anchor"]["text"].append(text)
-        if node["heading"] is not None:
-            node["heading"].append(text)
-        if EPISODE.search(text):
-            keep(self.visible["episodeLabels"], label(text))
-
-    def handle_endtag(self, tag):
-        if tag in VOID:
-            return
-        match = next((i for i in range(len(self.stack) - 1, -1, -1) if self.stack[i]["tag"] == tag), None)
-        if match is None:
-            return
-        for node in reversed(self.stack[match:]):
-            if node["ld"] is not None:
-                self.ld_count += 1
-                try:
-                    self.inspect_ld(json.loads("".join(node["ld"])))
-                except (ValueError, RecursionError):
-                    pass
-            if node["hidden"]:
-                continue
-            if node["tag"] in HEADINGS or node["tag"] == "title":
-                text = label(" ".join(node["heading"]))
-                if text:
-                    if node["tag"] == "title":
-                        self.visible["documentTitle"] = text
-                        self.blocked |= bool(re.match(r"^(?:sign[ -]?in|log[ -]?in|captcha|security check)\b", text, re.I))
-                    else:
-                        keep(self.visible["headings"], text)
-                        if node["anchor"]:
-                            node["anchor"]["labels"].setdefault("heading", text)
-            if node["own"]:
-                self.finish_anchor(node["own"])
-        del self.stack[match:]
-
-    def finish_anchor(self, card):
-        group = self.anchors.setdefault(card["shape"], {"count": 0, "labelSources": Counter(),
-                                                       "imageAttributes": Counter(), "examples": []})
-        group["count"] += 1
-        text = label(" ".join(card["text"]))
-        if text:
-            card["labels"]["a text"] = text
-        group["labelSources"].update(card["labels"].keys())
-        group["imageAttributes"].update(card["images"])
-        keep(group["examples"], card["labels"])
-
-    def inspect_ld(self, value):
-        if isinstance(value, list):
-            for child in value:
-                self.inspect_ld(child)
-        elif isinstance(value, dict):
-            types = value.get("@type", [])
-            for typ in types if isinstance(types, list) else [types]:
-                if not isinstance(typ, str):
-                    continue
-                typ = typ.rsplit("/", 1)[-1]
-                if not re.fullmatch("[A-Za-z][A-Za-z0-9]{0,32}", typ):
-                    continue
-                self.types[typ] += 1
-                if typ not in MEDIA_TYPES:
-                    continue
-                row = {}
-                for key in sorted(FIELDS.intersection(value)):
-                    field = value[key]
-                    self.fields.add(typ + "." + key)
-                    if key in {"image", "thumbnailUrl", "partOfSeason", "partOfSeries", "containsSeason", "episode"}:
-                        if isinstance(field, dict):
-                            for sub in ("@type", "name", "seasonNumber", "episodeNumber", "url", "contentUrl"):
-                                if sub in field:
-                                    self.fields.add(typ + "." + key + "." + sub)
-                                    if sub in {"name", "seasonNumber", "episodeNumber"}:
-                                        nested = field[sub]
-                                        if type(nested) is int or label(nested):
-                                            row[key + "." + sub] = nested if type(nested) is int else label(nested)
-                        continue
-                    if key == "description":
-                        sample = summary(field)
-                    elif isinstance(field, list):
-                        sample = [label(v) for v in field[:3] if label(v)]
-                    else:
-                        sample = field if type(field) is int else label(field)
-                    if sample is not None and sample != []:
-                        row[key] = sample
-                if row:
-                    keep(self.records.setdefault(typ, []), row)
-            for child in value.values():
-                if isinstance(child, (list, dict)):
-                    self.inspect_ld(child)
+def part(report, role):
+    row = {"request": role}
+    report["requests"].append(row)
+    return row
 
 
-def fetch(path, row):
-    with tempfile.TemporaryDirectory() as tmp:
-        headers = Path(tmp, "headers")
-        p = subprocess.run([shutil.which("curl.exe") or shutil.which("curl") or "curl", "-q", "-s", "--globoff",
-                            "--proto", "=https", "--connect-timeout", "6", "--max-time", "25", "--max-filesize", "8388608",
-                            "-D", str(headers), "-w", "\n%{http_code}", SITE + path], capture_output=True, timeout=28)
-        body, _, tail = p.stdout.rpartition(b"\n")
-        status = int(tail) if re.fullmatch(rb"[0-9]{3}", tail) else 0
-        row["http"] = status
-        if p.returncode:
-            raise Stop("Transport or response size limit.")
-        if status != 200:
-            raise Stop("Public HTML request returned a redirect or unsuccessful status.")
-        if re.search(rb"(?im)^(?:cf-mitigated:\s*challenge|x-amzn-waf-action:\s*(?:challenge|captcha))", headers.read_bytes()):
-            raise Stop("Browser verification or access challenge.")
-        if not re.search(rb"(?i)<(?:!doctype html|html)(?:\s|>)", body[:4096]):
-            raise Stop("Expected a public HTML document.")
-        return body.decode("utf-8", "replace")
+def examine(report, identifier, url):
+    state = State()
+    state.feed(fetch(url, {"tubitv.com"}, part(report, "title")).decode("utf-8", "replace"))
+    if not state.data:
+        raise Stop("No published application state.")
+    node = subprocess.run(["node", "--expose-internals", "-e", INSPECT, identifier], input=state.data.encode(),
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12)
+    if node.returncode:
+        raise Stop("Public state could not be read as literals.")
+    info = json.loads(node.stdout)
+    report["adFields"] = info["adFields"]
+    if not info["found"] or info.get("policy") is False or not isinstance(info.get("media"), str):
+        raise Stop("Selected title has no eligible published HLS manifest.")
+    original = info["media"]
+    master = lines_of(fetch(original, MEDIA_HOSTS, part(report, "originalHls")))
+    for i, line in enumerate(master[:-1]):
+        if line.startswith("#EXT-X-STREAM-INF:") and not master[i+1].startswith("#"):
+            original = urljoin(original, master[i+1])
+            playlist = lines_of(fetch(original, MEDIA_HOSTS, part(report, "firstVariant")))
+            break
+    else:
+        playlist = master
+    report["masterSignals"] = {k:sum(bool(re.search(v,l,re.I)) for l in master) for k,v in SIGNALS.items()}
+    report["variantSignals"] = {k:sum(bool(re.search(v,l,re.I)) for l in playlist) for k,v in SIGNALS.items()}
+    sample = first_range(playlist)
+    if not sample:
+        report["segment"] = "First media segment did not declare an explicit range offset."
+        return
+    uri, bounds = sample
+    data = fetch(urljoin(original, uri), MEDIA_HOSTS, part(report, "firstDeclaredRangePrefix"), bounds)
+    report["segment"] = {"prefixBytes":len(data), "matchedContentRange":True, "format":
+                         "fragmented MP4" if data[4:8] in (b"moof", b"styp", b"ftyp", b"sidx") else
+                         "MPEG-TS" if len(data)>376 and all(data[i]==0x47 for i in (0,188,376)) else "unclassified"}
 
 
 def main():
-    report = {"pages": []}
-    try:
-        for name, route in PAGES.items():
-            row = {"page": name}
-            report["pages"].append(row)
-            parser = Catalog()
-            parser.feed(fetch(route, row))
-            parser.close()
-            if parser.blocked:
-                raise Stop("Public page indicates an account, regional or browser access gate.")
-            if not parser.anchors and not parser.types:
-                raise Stop("No public catalog anchors or typed JSON-LD on this page.")
-            row.update(anchors=parser.anchors, jsonLd={"scripts": parser.ld_count, "types": parser.types,
-                      "fieldPaths": sorted(parser.fields), "examples": parser.records}, visible=parser.visible)
-        report["outcome"] = "completed"
-    except Stop as error:
-        report["outcome"] = str(error)
-    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
-        report["outcome"] = "Unexpected document or transport failure."
-    print(json.dumps(report, ensure_ascii=True))
+    result = []
+    for label, identifier, url in PAGES:
+        report = {"sample": label, "requests":[]}
+        result.append(report)
+        try:
+            examine(report, identifier, url)
+        except Stop as error:
+            report["stop"] = str(error)
+            break
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired, RecursionError):
+            report["stop"] = "Unexpected format or local transport failure."
+            break
+    print(json.dumps({"samples":result}, separators=(",", ":")))
 
 
 if __name__ == "__main__":
@@ -269,4 +224,4 @@ if __name__ != "__main__":
     class TubiEvidence(unittest.TestCase):
         def test_collect_public_evidence(self):
             result = subprocess.run([sys.executable, __file__], capture_output=True, text=True, check=True)
-            print("TUBI_CATALOG_EVIDENCE " + json.dumps(json.loads(result.stdout), separators=(",", ":")), flush=True)
+            print("TUBI_AD_EVIDENCE " + json.dumps(json.loads(result.stdout), separators=(",", ":")), flush=True)
