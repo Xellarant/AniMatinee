@@ -25,9 +25,9 @@
     "authors": [
       "AniMatinee"
     ],
-    "description": "RetroCrush and Midnight Pulp on-demand catalog previews",
-    "fileHash": "sha256-4d83da4cbebb943d154f3d96248afe5280d00ca7810addd2477c0dd74f3008ae",
-    "fileSize": 30509,
+    "description": "Browse RetroCrush and Midnight Pulp titles. Playback is available through the publishers’ websites.",
+    "fileHash": "sha256-f086b064faec6d52c78f66d6c77abf874b8e758d5794f34af245d0812d21eaff",
+    "fileSize": 41991,
     "internalName": "Cineverse",
     "language": "en",
     "name": "Cineverse",
@@ -39,8 +39,8 @@
       "Movie",
       "TvSeries"
     ],
-    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/Cineverse/51/Cineverse.cs3",
-    "version": 51
+    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/Cineverse/147/Cineverse.cs3",
+    "version": 147
   },
   {
     "apiVersion": 1,
