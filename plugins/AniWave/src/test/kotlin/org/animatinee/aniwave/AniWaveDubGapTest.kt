@@ -40,10 +40,14 @@ class AniWaveDubGapTest {
             <div class="eplister"><ul>$rows</ul></div></div>"""
     }
 
-    private fun details(season: Season, published: List<Int>, name: String = season.title, future: Int? = null): String {
+    private fun details(
+        season: Season, published: List<Int>, name: String = season.title,
+        future: Int? = null, episodeTitles: Map<Int, String> = emptyMap(),
+    ): String {
         val rows = published.joinToString(",") { n ->
             val date = if (n == future) "2099-01-01" else "2025-01-01"
-            """{"episodeNumber":$n,"title":"Episode $n","airDate":"$date","synopsis":"Preview $n","thumbnail":"https://image.test/$n.jpg"}"""
+            val title = episodeTitles[n] ?: "Episode $n"
+            """{"episodeNumber":$n,"title":"$title","airDate":"$date","synopsis":"Preview $n","thumbnail":"https://image.test/$n.jpg"}"""
         }
         return """{"status":"success","data":{${season.identity(name)},"totalEpisodes":99,"episodes":[$rows]}}"""
     }
@@ -133,7 +137,9 @@ class AniWaveDubGapTest {
     @Test fun sparseCatalogueChecksOnlyPublishedMissingNumbersAndKeepsIndividualSuccesses() = runBlocking {
         val originals = listOf(1, 3, 5)
         val checks = Collections.synchronizedList(mutableListOf<Int>())
-        val provider = fixture(other, page(other, originals), details(other, listOf(1, 2, 3, 5, 8, 11, 13, 15), future = 15),
+        val metadata = details(other, listOf(1, 2, 3, 5, 8, 11, 13, 14, 15), future = 15,
+            episodeTitles = mapOf(13 to "A Special Mission", 14 to "OVA 2"))
+        val provider = fixture(other, page(other, originals), metadata,
             hasDub = { id, n, title ->
                 assertEquals(other.id, id)
                 assertEquals(other.title, title)
