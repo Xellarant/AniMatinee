@@ -344,6 +344,8 @@ internal class PlutoClient(
         fun imageUrl(node: JsonNode?): String? {
             val value = node?.textValue() ?: return null
             val uri = try { URI(value) } catch (_: URISyntaxException) { return null }
+            // Pluto serves the same generic JPEG here even when the episode has its own cover.
+            if (uri.rawPath?.startsWith("/assets/images/default/") == true) return null
             return value.takeIf {
                 uri.scheme.equals("https", ignoreCase = true) && uri.host.equals("images.pluto.tv", ignoreCase = true) &&
                     (uri.port == -1 || uri.port == 443) && uri.rawUserInfo == null && uri.rawFragment == null
