@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.animatinee.cineverse
 
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -135,10 +136,43 @@ class CineverseClientTest {
     }
 
     @Test
+    fun aRunOfPremiumTitlesStillLeavesFreePreviewsReachableAcrossPages() = runBlocking {
+        // Both live sitemaps began with consecutive subscription-only or unavailable entries.
+        val count = 24
+        val links = (0 until count).joinToString("") { i ->
+            "<url><loc>${midnight.baseUrl}/watch/movie-$i/Title-$i</loc></url>"
+        }
+        val sitemap = "<urlset>$links</urlset>"
+        val secondTitleLoads = AtomicInteger()
+        val client = CineverseClient(midnight) { url ->
+            if (url.endsWith("sitemap-movies-shows.xml")) {
+                sitemap
+            } else {
+                val number = url.substringAfterLast("Title-").toInt()
+                if (number == 13) secondTitleLoads.incrementAndGet()
+                val tier = if (number in 12..13) "free" else "paid"
+                page("""{"item_id":"movie-$number","title":"Title $number","type":"vod","subscriber_type":"$tier"}""")
+            }
+        }
+        val first = client.shelfPage(1)
+        val found = client.search("Title 13").single()
+        val second = client.shelfPage(2)
+        assertEquals(listOf("Title 12"), first.titles.map { it.name })
+        assertEquals(listOf("Title 13"), second.titles.map { it.name })
+        assertEquals(found, second.titles.single())
+        assertEquals(found, client.lookup(found.url)?.title)
+        assertEquals(1, secondTitleLoads.get())
+        assertTrue(first.hasNext)
+        assertFalse(second.hasNext)
+    }
+
+    @Test
     fun aSuccessfulHttpPageWithMissingOrWrongTitleCannotCreateAPreview() = runBlocking {
         val url = midnight.baseUrl + santa
         for (item in listOf("null", "[]", """{"item_id":"another","title":"Other","type":"vod","subscriber_type":"free"}""")) {
             assertNull(CineverseClient(midnight) { page(item) }.lookup(url))
         }
+        val midnightOnly = CineverseClient(midnight) { error("Unexpected request to $it") }
+        assertNull(midnightOnly.lookup(retro.baseUrl + astro))
     }
 }
