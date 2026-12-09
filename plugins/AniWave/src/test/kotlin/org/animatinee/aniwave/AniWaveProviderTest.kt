@@ -19,7 +19,14 @@ class AniWaveProviderTest {
     private val episodeUrl = "https://aniwave.si/example-episode-1-english-subbed/"
     private val poster = "https://aniwave.si/wp-content/uploads/2024/05/example.jpg"
 
-    private fun titlePage(kind: String) = """
+    private val listedEpisode = """
+        <div class="eplister"><ul><li data-index="0">
+          <a href="$episodeUrl"><div class="epl-num">1</div>
+          <div class="epl-title">Example Episode 1 English Subbed</div></a>
+        </li></ul></div>
+    """.trimIndent()
+
+    private fun titlePage(kind: String, episodeList: String = listedEpisode) = """
         <div class="postbody">
         <div class="bixbox animefull"><div class="bigcontent nobigcv">
           <div class="thumbook"><div class="thumb"><img src="$poster"></div></div>
@@ -30,10 +37,7 @@ class AniWaveProviderTest {
               <div class="genxed"><a>Adventure</a></div></div></div>
         </div></div>
         <div class="bixbox synp"><div class="entry-content" itemprop="description"><p>Example synopsis.</p></div></div>
-        <div class="bixbox bxcl epcheck"><div class="eplister"><ul><li data-index="0">
-          <a href="$episodeUrl"><div class="epl-num">1</div>
-          <div class="epl-title">Example Episode 1 English Subbed</div></a>
-        </li></ul></div></div>
+        <div class="bixbox bxcl epcheck">$episodeList</div>
         </div>
     """.trimIndent()
 
@@ -52,7 +56,7 @@ class AniWaveProviderTest {
         }
         val sections = provider.mainPage
         assertEquals("Recently Updated", sections.first().name)
-        assertEquals("English Dubbed", sections[1].name)
+        assertEquals("English Dubbed (playback unverified)", sections.last().name)
         assertEquals(sections.size, sections.distinctBy { it.data }.size)
         fun request(name: String) = sections.single { it.name == name }.let {
             MainPageRequest(it.name, it.data, it.horizontalImages)
@@ -60,7 +64,7 @@ class AniWaveProviderTest {
         val movies = provider.getMainPage(1, request("Movies")).items.single()
         assertEquals("Movies", movies.name)
         assertEquals("Example Movie", movies.list.single().name)
-        assertTrue(provider.getMainPage(1, request("English Dubbed")).items.isEmpty())
+        assertTrue(provider.getMainPage(1, request("English Dubbed (playback unverified)")).items.isEmpty())
         assertThrows(ErrorLoadingException::class.java) {
             runBlocking { provider.getMainPage(1, request("Recently Updated")) }
         }
@@ -82,6 +86,23 @@ class AniWaveProviderTest {
         assertEquals(1, episode.episode)
         assertEquals(poster, episode.posterUrl)
         assertEquals(episodeUrl, episode.data)
+    }
+
+    @Test
+    fun emptyEditionsExplainAvailabilityAndKeepTheirPreview() = runBlocking {
+        val emptyList = """
+            <div class="lastend">
+              <a href="#"><span>First Episode</span></a>
+              <a href="$titleUrl"><span>New Episode</span></a>
+            </div>
+            <div class="eplister"><ul></ul></div>
+        """.trimIndent()
+        val html = titlePage("Anime", emptyList)
+        val detail = AniWaveProvider { html }.load(titleUrl) as AnimeLoadResponse
+        assertTrue(detail.episodes.isEmpty())
+        assertTrue(detail.comingSoon)
+        assertEquals(poster, detail.posterUrl)
+        assertEquals("AniWave has no episode links for this edition.\n\nExample synopsis.", detail.plot)
     }
 
     @Test

@@ -78,6 +78,40 @@ class AniWaveCatalogTest {
     }
 
     @Test
+    fun ecchiAndEroticaMergeBothFiltersAndOnlyAdvanceTheUnfinishedGenre() = runBlocking {
+        val ecchi = "$base/series/?genre%5B%5D=ecchi&status=&type=&order=update"
+        val erotica = "$base/series/?genre%5B%5D=erotica&status=&type=&order=update"
+        val ecchi2 = "$base/series/?page=2&genre%5B0%5D=ecchi&status=&type=&order=update"
+        val ecchi3 = ecchi2.replace("page=2", "page=3")
+        fun next(url: String) = """<div class="hpage"><a class="r" href="${url.replace("&", "&amp;")}">Next</a></div>"""
+        val shared = card("/series/both/", "Both")
+        val pages = mapOf(
+            ecchi to listing(card("/series/ecchi-only/", "Ecchi only") + shared, next(ecchi2)),
+            erotica to listing(card("/series/erotica-only/", "Erotica only") + shared),
+            ecchi2 to listing(shared, next(ecchi3)),
+            ecchi3 to listing(card("/series/later/", "Later")),
+        )
+        val requests = mutableListOf<String>()
+        val catalog = AniWaveCatalog(base) { url ->
+            requests.add(url)
+            pages.getValue(url)
+        }
+        val shelf = AniWaveShelf.ECCHI_EROTICA
+        val first = catalog.home(1, shelf)
+        assertEquals(listOf("Ecchi only", "Erotica only", "Both"), first.cards.map { it.title })
+        assertTrue(first.hasNext)
+        assertEquals(listOf(ecchi, erotica), requests)
+        val second = catalog.home(2, shelf)
+        assertEquals("Later", second.cards.single().title)
+        assertFalse(second.hasNext)
+        assertTrue(catalog.home(3, shelf).cards.isEmpty())
+        assertEquals(listOf(ecchi, erotica, ecchi2, ecchi3), requests)
+
+        val direct = AniWaveCatalog(base) { pages.getValue(it) }
+        assertEquals(second, direct.home(2, shelf))
+    }
+
+    @Test
     fun searchEncodesTextAndDistinguishesNoMatchesFromUnexpectedHtml() = runBlocking<Unit> {
         val catalog = AniWaveCatalog(base) { url ->
             when (url) {
