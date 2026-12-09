@@ -22,9 +22,9 @@ internal class AniWavePlayback(private val get: suspend (String) -> String) {
     private val mapper = ObjectMapper()
     private val playerRequests = Semaphore(3)
 
-    suspend fun resolve(episodeUrl: String): List<AniWaveStream> {
+    suspend fun resolve(episodeUrl: String, page: String? = null): List<AniWaveStream> {
         val location = httpsUri(episodeUrl)?.takeIf { it.host == "aniwave.si" } ?: return emptyList()
-        val episode = Jsoup.parse(get(episodeUrl), episodeUrl)
+        val episode = Jsoup.parse(page ?: get(episodeUrl), episodeUrl)
         // Signed media URLs expire. Resolve the publisher's distinct players on each playback attempt.
         return coroutineScope {
             players(episode, location).map { (player, label) ->

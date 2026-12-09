@@ -50,13 +50,15 @@ class AniWaveProviderTest {
         val provider = AniWaveProvider { url ->
             when (url) {
                 "https://aniwave.si/series/?status=&type=movie&order=update" -> movie
-                "https://aniwave.si/?s=Dub", "https://aniwave.si/series/?status=&type=&order=update" -> noMatches
+                "https://aniwave.cx/api/home-widget?tab=updated-dub&page=1" -> """{"status":"success","items":[]}"""
+                "https://aniwave.si/series/?status=&type=&order=update" -> noMatches
                 else -> error("Unexpected category URL")
             }
         }
         val sections = provider.mainPage
         assertEquals("Recently Updated", sections.first().name)
-        assertEquals("English Dubbed (playback unverified)", sections.last().name)
+        assertEquals("English Dubbed", sections[1].name)
+        assertEquals("DUBBED", sections[1].data)
         assertEquals(sections.size, sections.distinctBy { it.data }.size)
         fun request(name: String) = sections.single { it.name == name }.let {
             MainPageRequest(it.name, it.data, it.horizontalImages)
@@ -64,10 +66,8 @@ class AniWaveProviderTest {
         val movies = provider.getMainPage(1, request("Movies")).items.single()
         assertEquals("Movies", movies.name)
         assertEquals("Example Movie", movies.list.single().name)
-        assertTrue(provider.getMainPage(1, request("English Dubbed (playback unverified)")).items.isEmpty())
-        assertThrows(ErrorLoadingException::class.java) {
-            runBlocking { provider.getMainPage(1, request("Recently Updated")) }
-        }
+        assertTrue(provider.getMainPage(1, request("English Dubbed")).items.flatMap { it.list }.isEmpty())
+        assertTrue(provider.getMainPage(1, request("Recently Updated")).items.isEmpty())
     }
 
     @Test
