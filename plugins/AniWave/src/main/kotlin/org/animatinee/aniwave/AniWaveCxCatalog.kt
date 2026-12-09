@@ -128,10 +128,10 @@ internal class AniWaveCxCatalog(
             val number = ep.positiveInt("episodeNumber") ?: return@mapNotNull null
             val date = ep.text("airDate")?.take(10)?.takeIf { ISO_DATE.matches(it) }
             if ((nextEpisode != null && number >= nextEpisode) || (date != null && date > utcDay)) return@mapNotNull null
-            AniWaveCxEpisode(number, ep.text("title"), ep.text("thumbnail"), ep.plain("synopsis"), date)
+            AniWaveCxEpisode(number, ep.text("title"), ep.image("thumbnail"), ep.plain("synopsis"), date)
         }.distinct().groupBy { it.number }.values.mapNotNull { it.singleOrNull() }.sortedBy { it.number }
         return AniWaveCxDetail(
-            card, data.plain("synopsis") ?: data.plain("description"), data.text("banner") ?: data.text("fanart"),
+            card, data.plain("synopsis") ?: data.plain("description"), data.image("banner") ?: data.image("fanart"),
             card.year, data.strings("genres"), data.positiveInt("duration"), episodes,
         )
     }
@@ -145,13 +145,27 @@ internal class AniWaveCxCatalog(
         val segment = if (slug.isEmpty()) id.toString() else "$slug-$id"
         val cover = row.path("coverImage")
         return AniWaveCxCard(
-            id, title, "$origin/watch/$segment/ep-1", row.text("poster") ?: cover.text("extraLarge") ?: cover.text("large"),
+            id, title, "$origin/watch/$segment/ep-1", row.image("poster") ?: cover.image("extraLarge") ?: cover.image("large"),
             row.text("format")?.uppercase(Locale.ROOT) ?: "UNKNOWN", row.positiveInt("year") ?: row.path("startDate").positiveInt("year"),
             (titles + row.strings("synonyms")).distinct(),
         )
     }
 
     private fun JsonNode.text(field: String) = get(field)?.takeIf { it.isTextual }?.textValue()?.trim()?.ifEmpty { null }
+    private fun JsonNode.image(field: String): String? {
+        val value = text(field) ?: return null
+        val uri = try { URI(value) } catch (_: URISyntaxException) { return null }
+        // The catalog serves artwork both from its own root and from HTTPS image hosts.
+        val resolved = when {
+            uri.isAbsolute -> uri
+            value.startsWith("/") && !value.startsWith("//") -> origin.resolve(uri)
+            else -> return null
+        }
+        return resolved.takeIf {
+            it.scheme.equals("https", ignoreCase = true) && it.host != null && it.rawUserInfo == null &&
+                (it.port == -1 || it.port in 1..65535)
+        }?.toString()
+    }
     private fun JsonNode.strings(field: String): List<String> = get(field)?.takeIf { it.isArray }?.mapNotNull {
         it.takeIf { value -> value.isTextual }?.textValue()?.trim()?.ifEmpty { null }
     }.orEmpty()

@@ -92,6 +92,41 @@ class AniWaveCxCatalogTest {
         assertEquals(AniWaveCxEpisode(1, "Conspiracy", "https://img.test/one", "Preview", "2024-10-11"), show.episodes.first())
     }
 
+    @Test fun detailResolvesPublisherArtworkAtItsOriginAndPreservesAbsoluteImageUrls() = runBlocking {
+        val absolute = "https://cdn.test/original%2Fstill.jpg?size=640%2B360"
+        val catalog = AniWaveCxCatalog(base, { url ->
+            assertEquals("$base/api-proxy/info/176496?source=anilist", url)
+            """{"status":"success","data":{"id":176496,"title":{"english":"Solo Leveling Season 2"},
+                "poster":"/i/p/poster.jpg","banner":"/i/b/banner.jpg","episodes":[
+                {"episodeNumber":9,"thumbnail":"/i/e/episode.jpg?size=640%2B360"},
+                {"episodeNumber":10,"thumbnail":"$absolute"},
+                {"episodeNumber":11,"thumbnail":""},{"episodeNumber":12,"thumbnail":"not a URL"},
+                {"episodeNumber":13,"thumbnail":"data:image/png;base64,abcd"}]}}"""
+        }, postNever)
+        val detail = requireNotNull(catalog.detail("$base/watch/title-176496/ep-1"))
+        assertEquals("$base/i/p/poster.jpg", detail.card.poster)
+        assertEquals("$base/i/b/banner.jpg", detail.banner)
+        assertEquals(listOf("$base/i/e/episode.jpg?size=640%2B360", absolute, null, null, null), detail.episodes.map { it.poster })
+    }
+
+    @Test fun invalidArtUsesTheNextPublisherFieldWithoutRequestingAnImage() = runBlocking {
+        val catalog = AniWaveCxCatalog(base, { url ->
+            assertEquals("$base/api-proxy/info/7?source=anilist", url)
+            """{"status":"success","data":{"id":7,"title":{"english":"Show"},"poster":"http://invalid.test/cover",
+                "coverImage":{"extraLarge":"/i/p/cover.jpg"},"banner":"//other.test/banner","fanart":"/i/b/fanart.jpg"}}"""
+        }, { _, _ ->
+            """{"data":{"Page":{"media":[
+                {"id":7,"title":{"english":"Show"},"poster":" ","coverImage":{"extraLarge":"/bad%escape","large":"/i/p/search.jpg"}},
+                {"id":8,"title":{"english":"Show 2"},"coverImage":{"large":"https://cdn.test/cover.jpg"}},
+                {"id":9,"title":{"english":"Show 3"},"poster":"https://user@cdn.test/a","coverImage":{"large":"bare.jpg"}}
+            ]}}}"""
+        })
+        val detail = requireNotNull(catalog.detail("$base/watch/title-7/ep-1"))
+        assertEquals("$base/i/p/cover.jpg", detail.card.poster)
+        assertEquals("$base/i/b/fanart.jpg", detail.banner)
+        assertEquals(listOf("$base/i/p/search.jpg", "https://cdn.test/cover.jpg", null), catalog.search("show").map { it.poster })
+    }
+
     @Test fun unreleasedAndMissingEpisodesDoNotBecomePlayablePlaceholders() = runBlocking {
         for (fields in listOf(
             """"status":"NOT_YET_RELEASED","episodes":[{"episodeNumber":1}]""",

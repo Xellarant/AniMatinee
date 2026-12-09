@@ -27,6 +27,7 @@ class AniWaveDubGapTest {
     private val other = Season("Fixture Academy Season 2", "fixture-academy-season-2", 444444)
     private val blogger = "https://www.blogger.com/video.g?token=fixture"
     private val legacyStream = "https://fixture.googlevideo.com/videoplayback"
+    private val legacyPoster = "https://aniwave.si/wp-content/uploads/2025/01/series.jpg"
 
     private fun page(season: Season, numbers: List<Int>, dub: Boolean = true): String {
         val name = if (dub) "${season.title} (Dub)" else season.title
@@ -35,19 +36,21 @@ class AniWaveDubGapTest {
             """<li><a href="${season.episode(n, dub)}"><div class="epl-num">$n</div>
                 <div class="epl-title">$name Episode $n $edition</div></a></li>"""
         }
-        return """<div class="postbody"><div class="bigcontent"><div class="infox"><h1 class="entry-title">$name</h1>
+        return """<div class="postbody"><div class="bigcontent"><div class="thumb"><img src="$legacyPoster"></div>
+            <div class="infox"><h1 class="entry-title">$name</h1>
             <div class="spe"><span><b>Released:</b> 2025</span><span><b>Type:</b> Anime</span></div></div></div>
             <div class="eplister"><ul>$rows</ul></div></div>"""
     }
 
     private fun details(
         season: Season, published: List<Int>, name: String = season.title,
-        future: Int? = null, episodeTitles: Map<Int, String> = emptyMap(),
+        future: Int? = null, episodeTitles: Map<Int, String> = emptyMap(), missingStill: Int? = null,
     ): String {
         val rows = published.joinToString(",") { n ->
             val date = if (n == future) "2099-01-01" else "2025-01-01"
             val title = episodeTitles[n] ?: "Episode $n"
-            """{"episodeNumber":$n,"title":"$title","airDate":"$date","synopsis":"Preview $n","thumbnail":"https://image.test/$n.jpg"}"""
+            val thumbnail = if (n == missingStill) "null" else "\"/i/e/fixture-$n.jpg\""
+            """{"episodeNumber":$n,"title":"$title","airDate":"$date","synopsis":"Preview $n","thumbnail":$thumbnail}"""
         }
         return """{"status":"success","data":{${season.identity(name)},"totalEpisodes":99,"episodes":[$rows]}}"""
     }
@@ -63,10 +66,12 @@ class AniWaveDubGapTest {
         season: Season,
         html: String,
         metadata: String,
+        reads: MutableList<String>? = null,
         hasDub: suspend (Int, Int, String) -> Boolean = { _, _, _ -> throw AssertionError("Unexpected dub check") },
         play: suspend (Int, Int, Boolean, String, Int?) -> AniWaveCxOptions = { _, _, _, _, _ -> throw AssertionError("Unexpected playback") },
     ) = AniWaveProvider(
         get = { url ->
+            reads?.add(url)
             when (url) {
                 season.series(true), season.series(false) -> html
                 "https://aniwave.cx/api-proxy/info/${season.id}?source=anilist" -> metadata
@@ -75,7 +80,10 @@ class AniWaveDubGapTest {
                 else -> throw AssertionError("Unexpected fixture request: $url")
             }
         },
-        postJson = { _, _ -> """{"data":{"Page":{"media":[{${season.identity()}}]}}}""" },
+        postJson = { url, _ ->
+            reads?.add(url)
+            """{"data":{"Page":{"media":[{${season.identity()}}]}}}"""
+        },
         hasCxDub = hasDub,
         resolveCx = play,
     )
@@ -83,7 +91,9 @@ class AniWaveDubGapTest {
     @Test fun soloKeepsItsExistingBookmarksAndPlayersAndAddsFivePreviouslyVerifiedEnglishDubs() = runBlocking {
         val originals = (1..8).toList()
         val requests = mutableListOf<Pair<Int, Boolean>>()
-        val provider = fixture(solo, page(solo, originals), details(solo, (1..13).toList()), play = { id, ep, dub, title, _ ->
+        val reads = mutableListOf<String>()
+        val metadata = details(solo, (1..13).toList(), missingStill = 7)
+        val provider = fixture(solo, page(solo, originals), metadata, reads, play = { id, ep, dub, title, _ ->
             assertEquals(solo.id, id)
             assertEquals(solo.title, title)
             requests += ep to dub
@@ -93,11 +103,14 @@ class AniWaveDubGapTest {
             )
         })
         val show = provider.load(solo.series(true)) as AnimeLoadResponse
+        assertEquals(listOf(solo.series(true), "https://aniwave.cx/api-proxy/info/176496?source=anilist"), reads)
+        assertEquals(legacyPoster, show.posterUrl)
         assertEquals(setOf(DubStatus.Dubbed), show.episodes.keys)
         val episodes = show.episodes.getValue(DubStatus.Dubbed)
         assertEquals((1..13).toList(), episodes.map { it.episode })
         for ((n, item) in originals.zip(episodes)) {
             assertTrue(item.data.startsWith("${solo.episode(n, true)}#aniwave-dub="))
+            assertEquals(if (n == 7) legacyPoster else "https://aniwave.cx/i/e/fixture-$n.jpg", item.posterUrl)
         }
         assertTrue(requests.isEmpty())
         val originalSources = mutableListOf<ExtractorLink>()
@@ -107,7 +120,7 @@ class AniWaveDubGapTest {
             val n = requireNotNull(item.episode)
             assertEquals("Episode $n", item.name)
             assertEquals("Preview $n", item.description)
-            assertEquals("https://image.test/$n.jpg", item.posterUrl)
+            assertEquals("https://aniwave.cx/i/e/fixture-$n.jpg", item.posterUrl)
             val links = mutableListOf<ExtractorLink>()
             val captions = mutableListOf<SubtitleFile>()
             assertTrue(provider.loadLinks(item.data, false, { captions += it }, { links += it }))
@@ -115,6 +128,16 @@ class AniWaveDubGapTest {
             assertEquals("https://media.test/cc-$n.vtt", captions.single().url)
         }
         assertEquals((8..13).map { it to true }, requests)
+    }
+
+    @Test fun conflictingEpisodeIdentityKeepsTheOriginalPosterAndWatchUrl() = runBlocking {
+        val numbers = listOf(7, 8)
+        val html = page(other, numbers).replace("Episode 8 English Dubbed", "Episode 7 English Dubbed")
+        val show = fixture(other, html, details(other, numbers)).load(other.series(true)) as AnimeLoadResponse
+        val (matched, ambiguous) = show.episodes.getValue(DubStatus.Dubbed)
+        assertEquals("https://aniwave.cx/i/e/fixture-7.jpg", matched.posterUrl)
+        assertEquals(legacyPoster, ambiguous.posterUrl)
+        assertEquals(other.episode(8, true), ambiguous.data)
     }
 
     @Test fun soloRequiresAnAiredRecordAndAFreshDubSourceAtPlayback() {
