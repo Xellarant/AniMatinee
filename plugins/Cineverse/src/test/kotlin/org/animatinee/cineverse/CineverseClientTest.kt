@@ -126,7 +126,7 @@ class CineverseClientTest {
                   <url><loc>$listedHost$watch</loc></url>
                 </urlset>
             """.trimIndent()
-            val pages = mapOf(brand.baseUrl + sitemapPath to sitemap, brand.baseUrl + path to html)
+            val pages = mapOf(brand.baseUrl to "", brand.baseUrl + sitemapPath to sitemap, brand.baseUrl + path to html)
             val result = CineverseClient(brand) { pages.getValue(it) }.shelfPage(1)
             val card = result.titles.single()
             assertEquals(brand.baseUrl + path, card.url)
@@ -138,27 +138,29 @@ class CineverseClientTest {
     @Test
     fun aRunOfPremiumTitlesStillLeavesFreePreviewsReachableAcrossPages() = runBlocking {
         // Both live sitemaps began with consecutive subscription-only or unavailable entries.
-        val count = 24
+        val count = 48
         val links = (0 until count).joinToString("") { i ->
             "<url><loc>${midnight.baseUrl}/watch/movie-$i/Title-$i</loc></url>"
         }
         val sitemap = "<urlset>$links</urlset>"
         val secondTitleLoads = AtomicInteger()
         val client = CineverseClient(midnight) { url ->
-            if (url.endsWith("sitemap-movies-shows.xml")) {
+            if (url == midnight.baseUrl) {
+                ""
+            } else if (url.endsWith("sitemap-movies-shows.xml")) {
                 sitemap
             } else {
                 val number = url.substringAfterLast("Title-").toInt()
-                if (number == 13) secondTitleLoads.incrementAndGet()
-                val tier = if (number in 12..13) "free" else "paid"
+                if (number == 14) secondTitleLoads.incrementAndGet()
+                val tier = if (number == 12 || number == 14) "free" else "paid"
                 page("""{"item_id":"movie-$number","title":"Title $number","type":"vod","subscriber_type":"$tier"}""")
             }
         }
         val first = client.shelfPage(1)
-        val found = client.search("Title 13").single()
+        val found = client.search("Title 14").single()
         val second = client.shelfPage(2)
         assertEquals(listOf("Title 12"), first.titles.map { it.name })
-        assertEquals(listOf("Title 13"), second.titles.map { it.name })
+        assertEquals(listOf("Title 14"), second.titles.map { it.name })
         assertEquals(found, second.titles.single())
         assertEquals(found, client.lookup(found.url)?.title)
         assertEquals(1, secondTitleLoads.get())
