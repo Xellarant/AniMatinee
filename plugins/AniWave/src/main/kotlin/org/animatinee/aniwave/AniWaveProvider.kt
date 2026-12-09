@@ -7,13 +7,13 @@ import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainPageData
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.addDubStatus
 import com.lagradost.cloudstream3.addEpisodes
-import com.lagradost.cloudstream3.mainPageOf
 import com.lagradost.cloudstream3.newAnimeLoadResponse
 import com.lagradost.cloudstream3.newAnimeSearchResponse
 import com.lagradost.cloudstream3.newEpisode
@@ -38,7 +38,7 @@ internal class AniWaveProvider(get: suspend (String) -> String = ::aniWaveGuestP
     override var lang = "en"
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA)
     override val hasMainPage = true
-    override val mainPage = mainPageOf(*AniWaveShelf.entries.map { it.data to it.label }.toTypedArray())
+    override val mainPage = AniWaveShelf.entries.map { MainPageData(name = it.label, data = it.data) }
     override val hasDownloadSupport = false
     override val hasChromecastSupport = false
 
@@ -63,7 +63,9 @@ internal class AniWaveProvider(get: suspend (String) -> String = ::aniWaveGuestP
             ?: throw ErrorLoadingException("This AniWave category is unavailable.")
         val result = catalog.home(page, shelf)
         if (page == 1 && result.cards.isEmpty()) {
-            if (shelf == AniWaveShelf.LATEST) throw ErrorLoadingException("AniWave returned no titles for this connection.")
+            if (shelf == AniWaveShelf.LATEST) {
+                throw ErrorLoadingException("AniWave returned no titles for this connection.")
+            }
             return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
         }
         return newHomePageResponse(request, result.cards.map(::card), hasNext = result.hasNext)
