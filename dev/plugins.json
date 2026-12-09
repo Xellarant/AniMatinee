@@ -5,8 +5,8 @@
       "AniMatinee"
     ],
     "description": "Anime from aniwave.si and aniwave.cx, including English dubs and captions on supported episodes",
-    "fileHash": "sha256-b1a5aacca22fc28d320913be8767c671c60ede57215b5b653071a518f1b93cfb",
-    "fileSize": 96725,
+    "fileHash": "sha256-443074b3744da9e4981bd4c6626f185f090ce86339f00c6fe9b6a841f797689c",
+    "fileSize": 97847,
     "internalName": "AniWave",
     "language": "en",
     "name": "AniWave",
@@ -17,8 +17,8 @@
       "AnimeMovie",
       "OVA"
     ],
-    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/AniWave/111/AniWave.cs3",
-    "version": 111
+    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/AniWave/117/AniWave.cs3",
+    "version": 117
   },
   {
     "apiVersion": 1,
