@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.animatinee.aniwave
+
+import com.lagradost.cloudstream3.DubStatus
+import com.lagradost.cloudstream3.ErrorLoadingException
+import com.lagradost.cloudstream3.HomePageResponse
+import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.addDubStatus
+import com.lagradost.cloudstream3.addEpisodes
+import com.lagradost.cloudstream3.mainPageOf
+import com.lagradost.cloudstream3.newAnimeLoadResponse
+import com.lagradost.cloudstream3.newAnimeSearchResponse
+import com.lagradost.cloudstream3.newEpisode
+import com.lagradost.cloudstream3.newHomePageResponse
+import com.lagradost.cloudstream3.newMovieLoadResponse
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.newExtractorLink
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+internal class AniWaveProvider(get: suspend (String) -> String = ::guestPage) : MainAPI() {
+    override var name = "AniWave"
+    override var mainUrl = "https://aniwave.si"
+    override var lang = "en"
+    override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA)
+    override val hasMainPage = true
+    override val mainPage = mainPageOf("catalog" to "Anime")
+    override val hasDownloadSupport = false
+    override val hasChromecastSupport = false
+
+    private val catalog = AniWaveCatalog(mainUrl, get)
+    private val playback = AniWavePlayback(get)
+
+    private val AniWaveKind.tvType: TvType
+        get() = when (this) {
+            AniWaveKind.ANIME -> TvType.Anime
+            AniWaveKind.MOVIE -> TvType.AnimeMovie
+            AniWaveKind.OVA -> TvType.OVA
+        }
+
+    private fun card(item: AniWaveCard) =
+        newAnimeSearchResponse(item.title, item.url, item.kind.tvType, fix = false) {
+            posterUrl = item.poster
+            item.dubbed?.let { addDubStatus(it) }
+        }
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val result = catalog.home(page)
+        if (page == 1 && result.cards.isEmpty()) {
+            throw ErrorLoadingException("AniWave returned no titles for this connection.")
+        }
+        return newHomePageResponse(request, result.cards.map(::card), hasNext = result.hasNext)
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        if (query.isBlank()) return emptyList()
+        return catalog.search(query.trim()).map(::card)
+    }
+
+    override suspend fun load(url: String): LoadResponse {
+        val detail = catalog.detail(url) ?: throw ErrorLoadingException("This AniWave title is unavailable.")
+        val item = detail.card
+        val type = item.kind.tvType
+        val response = if (type == TvType.AnimeMovie && detail.episodes.size <= 1) {
+            newMovieLoadResponse(item.title, item.url, type, dataUrl = detail.episodes.singleOrNull()?.url.orEmpty())
+        } else {
+            newAnimeLoadResponse(item.title, item.url, type) {
+                for ((dubbed, episodes) in detail.episodes.groupBy { it.dubbed }) {
+                    val status = when (dubbed) {
+                        true -> DubStatus.Dubbed
+                        false -> DubStatus.Subbed
+                        null -> DubStatus.None
+                    }
+                    addEpisodes(status, episodes.map { ep ->
+                        newEpisode(ep.url, initializer = {
+                            name = ep.title
+                            episode = ep.number
+                            posterUrl = ep.poster ?: item.poster
+                        }, fix = false)
+                    })
+                }
+            }
+        }
+        response.posterUrl = item.poster
+        response.plot = detail.plot
+        response.tags = detail.tags
+        response.year = detail.year
+        response.duration = detail.durationMinutes
+        return response
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit,
+    ): Boolean {
+        if (isCasting) return false
+        val streams = playback.resolve(data)
+        if (streams.isEmpty()) throw ErrorLoadingException("No supported guest player is available for this AniWave episode.")
+        for (stream in streams) {
+            callback(newExtractorLink(name, name, stream.url, ExtractorLinkType.VIDEO) {
+                stream.height?.let { quality = it }
+            })
+        }
+        return true
+    }
+}
+
+private val guestHttp by lazy {
+    OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
+}
+
+private suspend fun guestPage(url: String): String = withContext(Dispatchers.IO) {
+    try {
+        guestHttp.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            if (!response.isSuccessful) throw ErrorLoadingException("AniWave returned HTTP ${response.code}.")
+            response.body.string()
+        }
+    } catch (_: IOException) {
+        throw ErrorLoadingException("Unable to reach the AniWave catalog or player.")
+    }
+}
