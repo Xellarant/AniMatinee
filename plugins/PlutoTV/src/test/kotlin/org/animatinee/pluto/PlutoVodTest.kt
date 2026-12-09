@@ -5,6 +5,7 @@ import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.TvType
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -21,6 +22,8 @@ class PlutoVodTest {
     // on the sampled film/episode. The interceptor answers every request locally.
     private class Fixture(private val artwork: Map<String, String> = emptyMap()) {
         val requestedIds = mutableListOf<List<String>>()
+        val catalogRequests = mutableListOf<HttpUrl>()
+        var categoriesBody: ((HttpUrl) -> String)? = null
         val guestToken = "fixture.guest.token"
         var ticket = "original-ticket"
         private val film = "film01"
@@ -51,9 +54,12 @@ class PlutoVodTest {
                      "servers":{"vod":"https://vod.pluto.tv","search":"https://search.pluto.tv",
                                 "stitcher":"https://stitcher.pluto.tv"}}
                 """.trimIndent()
-                "/v4/vod/categories" -> """
+                "/v4/vod/categories" -> {
+                    catalogRequests.add(url)
+                    categoriesBody?.invoke(url) ?: """
                     {"categories":[{"_id":"shelf01","name":"Anime Adventure","items":[${movieJson("catalog")},${seriesJson("catalog")}]}]}
-                """.trimIndent()
+                    """.trimIndent()
+                }
                 "/v1/search" -> """
                     {"data":[{"id":"$series","type":"series","name":"Fixture Series"},
                              {"id":"live01","type":"channel","name":"Fixture Live"},
@@ -82,6 +88,99 @@ class PlutoVodTest {
         }.build())
     }
 
+    private fun card(id: String, name: String, genre: String = "Anime") =
+        """{"_id":"$id","type":"series","genre":"$genre","name":"$name"}"""
+
+    private fun shelf(name: String, vararg cards: String, id: String = "original") =
+        """{"_id":"$id","name":"$name","items":[${cards.joinToString(",")}]}"""
+
+    private suspend fun home(provider: PlutoProvider) =
+        provider.getMainPage(1, provider.mainPage.first().let { MainPageRequest(it.name, it.data, it.horizontalImages) }).items
+
+    @Test
+    fun englishShelfPagesThroughNamesAndFetchesOnlyTheMatchingShelfOnce() = runBlocking {
+        val fixture = Fixture()
+        val dub = card("dub", "Series (English Dubbed)")
+        val movie = card("film", "Film [English-Language Version]")
+        val curated = card("curated", "A Pluto Pick", "Adventure")
+        val first = shelf("Anime Shows", dub, movie, card("sub", "Series (English Subtitled)"), card("unknown", "Film [Dubbed]"))
+        val other = shelf("Movies", card("drama", "Drama (English Dubbed)", "Drama"))
+        fixture.categoriesBody = { url ->
+            val page = url.queryParameter("page")
+            when {
+                page == null -> """{"categories":[$first,$other]}"""
+                page == "1" -> {
+                    assertEquals("false", url.queryParameter("includeItems"))
+                    assertEquals("1000", url.queryParameter("offset"))
+                    val entries = List(1000) { """{"name":"Other Shelf"}""" }.joinToString(",")
+                    """{"page":1,"offset":1000,"totalPages":2,"categories":[$entries]}"""
+                }
+                page == "2" -> """{"page":2,"offset":1000,"totalPages":2,"categories":[null,{"_id":"eng","name":"Anime Favorites in English"}]}"""
+                page == "1002" -> {
+                    assertEquals("true", url.queryParameter("includeItems"))
+                    assertEquals("1", url.queryParameter("offset"))
+                    val row = shelf("Anime Favorites in English", curated, dub, dub, id = "eng")
+                    """{"page":1002,"offset":1,"categories":[$row]}"""
+                }
+                else -> error("Unexpected category page $page")
+            }
+        }
+        val provider = PlutoProvider(fixture.client)
+        repeat(2) {
+            val rows = home(provider)
+            assertEquals(listOf("Anime Favorites in English", "Anime Shows", "Movies"), rows.map { it.name })
+            assertEquals(listOf("A Pluto Pick", "Series (English Dubbed)"), rows.first().list.map { it.name })
+            assertEquals(TvType.Anime, rows.first().list.first().type)
+            assertEquals(4, rows[1].list.size)
+        }
+        assertEquals(listOf(null, "1", "2", "1002"), fixture.catalogRequests.map { it.queryParameter("page") })
+        assertEquals(emptyList<String>(), fixture.requestedIds.flatten())
+    }
+
+    @Test
+    fun existingEnglishShelfIsPromotedInPlaceWithoutAnotherRequest() = runBlocking {
+        val fixture = Fixture()
+        val original = shelf("Original", card("a", "Original", "Movies"))
+        val native = shelf("Anime Favorites in English", card("b", "English Favorite"))
+        fixture.categoriesBody = { """{"categories":[$original,$native]}""" }
+        val rows = home(PlutoProvider(fixture.client))
+        assertEquals(listOf("Anime Favorites in English", "Original"), rows.map { it.name })
+        assertEquals(1, fixture.catalogRequests.size)
+    }
+
+    @Test
+    fun missingMovedOrUnavailableEnglishShelfFallsBackToExplicitAnimeEditions() = runBlocking {
+        val sub = card("sub", "Show (English Subtitled)")
+        val dub = card("dub", "Series (English Dubbed)")
+        val english = card("en", "Film [English-Language Version]")
+        val ambiguous = card("unknown", "Film [Dubbed]")
+        val shortDub = card("short", "Another Series (English Dub)")
+        val first = shelf("Anime Shows", sub, dub, english, ambiguous, dub, shortDub)
+        val drama = shelf("Drama", card("other", "Drama (English Dubbed)", "Drama"))
+        val directory = """{"page":1,"offset":1000,"totalPages":1,"categories":[{"_id":"eng","name":"Anime Favorites in English"}]}"""
+        for (scenario in listOf("missing", "offline", "changed id", "changed name")) {
+            val fixture = Fixture()
+            fixture.categoriesBody = { url ->
+                when {
+                    url.queryParameter("page") == null -> """{"categories":[$first,$drama]}"""
+                    scenario == "offline" -> throw java.io.IOException("Fixture offline")
+                    scenario == "missing" -> """{"page":1,"offset":1000,"totalPages":1,"categories":[]}"""
+                    url.queryParameter("includeItems") == "false" -> directory
+                    else -> {
+                        val name = if (scenario == "changed name") "Talk Shows" else "Anime Favorites in English"
+                        val id = if (scenario == "changed id") "other" else "eng"
+                        val moved = shelf(name, card("wrong", "Wrong Show"), id = id)
+                        """{"page":1,"offset":1,"categories":[$moved]}"""
+                    }
+                }
+            }
+            val rows = home(PlutoProvider(fixture.client))
+            assertEquals(scenario, listOf("Anime in English", "Anime Shows", "Drama"), rows.map { it.name })
+            assertEquals(scenario, listOf("Series (English Dubbed)", "Film [English-Language Version]", "Another Series (English Dub)"),
+                rows.first().list.map { it.name })
+        }
+    }
+
     @Test
     fun searchHydratesVodIdsInRelevanceOrderAndOmitsLiveAndDuplicates() = runBlocking {
         val fixture = Fixture()
@@ -108,6 +207,7 @@ class PlutoVodTest {
 
         val movie = provider.load(movieHit.url) as MovieLoadResponse
         val show = provider.load(seriesHit.url) as TvSeriesLoadResponse
+        assertEquals(listOf(null), fixture.catalogRequests.map { it.queryParameter("page") })
         val ep = show.episodes.single()
         assertEquals(TvType.AnimeMovie, movie.type)
         assertEquals(TvType.Anime, show.type)
