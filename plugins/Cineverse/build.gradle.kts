@@ -2,7 +2,7 @@
 version = 1
 
 cloudstream {
-    description = "RetroCrush and Midnight Pulp on-demand catalog previews"
+    description = "Browse RetroCrush and Midnight Pulp titles. Playback is available through the publishers’ websites."
     authors = listOf("AniMatinee")
     status = 3
     language = "en"
