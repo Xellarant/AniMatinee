@@ -3,9 +3,10 @@ package org.animatinee.aniwave
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.lagradost.cloudstream3.utils.ExtractorLink
-import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
-import java.util.concurrent.ConcurrentLinkedQueue
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -28,6 +29,24 @@ class AniWavePlaybackTest {
         return """<c-wiz data-p="$attribute"></c-wiz>"""
     }
 
+    private fun servePage(server: ServerSocket, pages: Map<String, String>): Pair<String, String?> =
+        server.accept().use { socket ->
+            socket.soTimeout = 10_000
+            val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+            val path = reader.readLine().split(' ')[1]
+            val headers = reader.lineSequence().takeWhile { it.isNotEmpty() }.toList()
+            val agent = headers.singleOrNull { it.substringBefore(':').equals("User-Agent", ignoreCase = true) }
+                ?.substringAfter(':')?.trim()
+            val body = pages.getValue(path).toByteArray()
+            val head = "HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+            socket.getOutputStream().apply {
+                write(head.toByteArray(Charsets.US_ASCII))
+                write(body)
+                flush()
+            }
+            path to agent
+        }
+
     @Test(timeout = 30_000)
     fun guestPagesAndBothPlaybackQualitiesUseTheSameUserAgent() = runBlocking {
         val expectedAgent = "AniMatinee-AniWave/1.0 (CloudStream)"
@@ -38,33 +57,24 @@ class AniWavePlaybackTest {
                 {"url":"$cdn?hd","mimeType":"video/mp4","audioChannels":2,"height":720}
             ]}}"""),
         )
-        val requests = ConcurrentLinkedQueue<Pair<String, String?>>()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        try {
-            for ((path, html) in pages) {
-                server.createContext(path) { exchange ->
-                    requests.add(exchange.requestURI.path to exchange.requestHeaders.getFirst("User-Agent"))
-                    val bytes = html.toByteArray()
-                    exchange.sendResponseHeaders(200, bytes.size.toLong())
-                    exchange.responseBody.use { it.write(bytes) }
-                }
+        ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 10_000
+            val requests = async(Dispatchers.IO) {
+                List(pages.size) { servePage(server, pages) }
             }
-            server.start()
             val paths = mapOf(episode to "/episode", player to "/player")
             val provider = AniWaveProvider { url ->
-                aniWaveGuestPage("http://127.0.0.1:${server.address.port}${paths.getValue(url)}")
+                aniWaveGuestPage("http://127.0.0.1:${server.localPort}${paths.getValue(url)}")
             }
             val links = mutableListOf<ExtractorLink>()
             assertTrue(provider.loadLinks(episode, false, { error("Unexpected subtitle") }, { links.add(it) }))
 
-            assertEquals(listOf("/episode" to expectedAgent, "/player" to expectedAgent), requests.toList())
+            assertEquals(listOf("/episode" to expectedAgent, "/player" to expectedAgent), requests.await())
             val formats = links.sortedBy { it.quality }.map { it.quality to it.url }
             assertEquals(listOf(360 to "$cdn?sd", 720 to "$cdn?hd"), formats)
             for (link in links) {
                 assertEquals("User-Agent for ${link.quality}p", expectedAgent, link.headers["User-Agent"])
             }
-        } finally {
-            server.stop(0)
         }
     }
 
