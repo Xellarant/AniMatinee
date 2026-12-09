@@ -4,8 +4,8 @@ package org.animatinee.cineverse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
+import java.io.InputStream
 import java.net.URI
-import javax.imageio.ImageIO
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -32,10 +32,15 @@ class CineverseLivePreviewTest {
         try {
             assertEquals("$label HTTP status", 200, connection.responseCode)
             assertTrue("$label content type", connection.contentType.orEmpty().startsWith("image/"))
-            val image = connection.inputStream.use { requireNotNull(ImageIO.read(it)) { "$label did not decode" } }
-            assertTrue("Empty $label", image.width > 1 && image.height > 1)
+            // This test executes on a desktop JVM. Android's compile-time boot classpath
+            // omits ImageIO, so resolve the JDK image decoder only inside the live test.
+            val decode = Class.forName("javax.imageio.ImageIO").getMethod("read", InputStream::class.java)
+            val image = connection.inputStream.use { requireNotNull(decode.invoke(null, it)) { "$label did not decode" } }
+            val width = image.javaClass.getMethod("getWidth").invoke(image) as Int
+            val height = image.javaClass.getMethod("getHeight").invoke(image) as Int
+            assertTrue("Empty $label", width > 1 && height > 1)
             if (landscape != null) {
-                val oriented = if (landscape) image.width > image.height else image.width < image.height
+                val oriented = if (landscape) width > height else width < height
                 assertTrue("Wrong orientation for $label", oriented)
             }
         } finally {
