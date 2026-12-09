@@ -155,7 +155,7 @@ class AniWaveSourcesTest {
         }
     }
 
-    @Test fun emptyLegacyEditionUsesOnlyAnExactMatchesNumberedEpisodes() = runBlocking {
+    @Test fun emptyLegacyEditionUsesNumberedEpisodesFromAnExactMatch() = runBlocking {
         val provider = AniWaveProvider({ if (it == legacySeries) legacyDetail(false).replace("(Dub)", "(English Dubbed)") else details }, { _, _ -> search }) { _, _, dub, _, _ ->
             assertTrue(dub); option(true)
         }
