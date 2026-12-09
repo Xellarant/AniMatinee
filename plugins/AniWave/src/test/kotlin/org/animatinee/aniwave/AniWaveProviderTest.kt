@@ -4,12 +4,14 @@ package org.animatinee.aniwave
 import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.DubStatus
 import com.lagradost.cloudstream3.ErrorLoadingException
+import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.TvType
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AniWaveProviderTest {
@@ -34,6 +36,35 @@ class AniWaveProviderTest {
         </li></ul></div></div>
         </div>
     """.trimIndent()
+
+    @Test
+    fun eachShelfUsesItsOwnRequestAndAnEmptyOptionalShelfCanBeOmitted() = runBlocking<Unit> {
+        val noMatches = """<div class="postbody"><div class="listupd"><h3>Not Found</h3></div></div>"""
+        val movie = """<div class="postbody"><div class="listupd"><article class="bs"><div class="bsx">
+            <a href="/series/example-movie/"><div class="tt"><h2>Example Movie</h2></div>
+            <div class="typez">Movie</div></a></div></article></div></div>"""
+        val provider = AniWaveProvider { url ->
+            when (url) {
+                "https://aniwave.si/series/?status=&type=movie&order=update" -> movie
+                "https://aniwave.si/?s=Dub", "https://aniwave.si/series/?status=&type=&order=update" -> noMatches
+                else -> error("Unexpected category URL")
+            }
+        }
+        val sections = provider.mainPage
+        assertEquals("Recently Updated", sections.first().name)
+        assertEquals("English Dubbed", sections[1].name)
+        assertEquals(sections.size, sections.distinctBy { it.data }.size)
+        fun request(name: String) = sections.single { it.name == name }.let {
+            MainPageRequest(it.name, it.data, it.horizontalImages)
+        }
+        val movies = provider.getMainPage(1, request("Movies")).items.single()
+        assertEquals("Movies", movies.name)
+        assertEquals("Example Movie", movies.list.single().name)
+        assertTrue(provider.getMainPage(1, request("English Dubbed")).items.isEmpty())
+        assertThrows(ErrorLoadingException::class.java) {
+            runBlocking { provider.getMainPage(1, request("Recently Updated")) }
+        }
+    }
 
     @Test
     fun animeDetailsExposePreviewsAndTheEpisodePageAsThePlaybackBookmark() = runBlocking {

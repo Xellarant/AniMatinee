@@ -14,10 +14,10 @@ class AniWaveCatalogTest {
     private val base = "https://aniwave.test"
 
     // Reduced guest HTML from the series archive, search form and title page.
-    private fun card(href: String, title: String, type: String = "Anime", status: String = "Ongoing") = """
+    private fun card(href: String, title: String, type: String = "Anime", status: String = "Ongoing", badge: String = "Sub") = """
         <article class="bs"><div class="bsx"><a class="tip" href="$href">
         <div class="limit"><div class="typez">$type</div><div class="bt">
-        <span class="epx">$status</span><span class="sb Sub">Sub</span></div>
+        <span class="epx">$status</span><span class="sb $badge">$badge</span></div>
         <img src="/art/card.jpg"></div><div class="tt tts">$title<h2>$title</h2></div>
         </a></div></article>
     """
@@ -51,6 +51,30 @@ class AniWaveCatalogTest {
         assertEquals("Beta", catalog.home(2).cards.single().title)
         assertFalse(catalog.home(2).hasNext)
         assertTrue(catalog.home(0).cards.isEmpty())
+    }
+
+    @Test
+    fun genreAndDubSearchFollowOnlyTheirOwnNextPage() = runBlocking {
+        fun next(path: String) = """<div class="pagination"><a class="next page-numbers" href="$path">Next</a></div>"""
+        val dub = card("/series/detective-dub/", "Detective (Dub)", badge = "Dub")
+        val sub = card("/series/dubious/", "Dubious")
+        val pages = mapOf(
+            "$base/genres/mystery/" to listing(dub, next("/genres/mystery/page/2/")),
+            "$base/genres/mystery/page/2/" to listing(sub, next("/genres/romance/page/3/")),
+            "$base/?s=Dub" to listing(sub + dub, next("/page/2/?s=Dub")),
+            "$base/page/2/?s=Dub" to listing(card("/series/other-dub/", "Other (Dub)", badge = "Dub"),
+                next("/page/2/?s=Dub")),
+        )
+        val catalog = AniWaveCatalog(base) { pages.getValue(it) }
+        assertTrue(catalog.home(1, AniWaveShelf.MYSTERY).hasNext)
+        assertFalse(catalog.home(2, AniWaveShelf.MYSTERY).hasNext)
+        val dubbed = catalog.home(1, AniWaveShelf.DUBBED)
+        assertEquals(listOf("Detective (Dub)"), dubbed.cards.map { it.title })
+        assertTrue(dubbed.hasNext)
+        val last = catalog.home(2, AniWaveShelf.DUBBED)
+        assertEquals("Other (Dub)", last.cards.single().title)
+        assertFalse(last.hasNext)
+        assertEquals(listOf("Dubious", "Detective (Dub)"), catalog.search("Dub").map { it.title })
     }
 
     @Test
