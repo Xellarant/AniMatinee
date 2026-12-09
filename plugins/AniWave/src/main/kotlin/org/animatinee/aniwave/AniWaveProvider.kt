@@ -130,6 +130,7 @@ internal class AniWaveProvider(
         if (request.data == AniWaveShelf.DUBBED.data) {
             val result = available { cx.home(page, AniWaveCxShelf.DUBBED) }
                 ?: return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
+            if (result.cards.isEmpty()) return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
             return newHomePageResponse(request, result.cards.map { cxCard(it, dubOnly = true) }, hasNext = result.hasNext)
         }
         val shelf = AniWaveShelf.entries.firstOrNull { it.data == request.data }
