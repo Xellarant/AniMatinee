@@ -56,7 +56,9 @@ class CineverseProviderTest {
             )
             val catalog = Catalog(listOf(details))
             val provider = CineverseProvider(brand, catalog)
-            val home = provider.getMainPage(1, request(provider)).items.single().list.single()
+            val shelf = provider.getMainPage(1, request(provider)).items.single()
+            assertEquals("Catalog preview (website playback)", shelf.name)
+            val home = shelf.list.single()
             val search = provider.search("  saMPle ").single()
             assertEquals(listOf("saMPle"), catalog.queries)
             val type = if (series) TvType.Anime else TvType.Movie
@@ -153,7 +155,7 @@ class CineverseProviderTest {
     }
 
     @Test
-    fun missingCatalogAndPlaybackFailWithProviderErrorsAndForeignBookmarksStayLocal() {
+    fun missingCatalogFailsWithProviderErrorsAndForeignBookmarksStayLocal() {
         val brand = CineverseBrand.MIDNIGHT_PULP
         val catalog = Catalog(emptyList())
         val provider = CineverseProvider(brand, catalog)
@@ -164,9 +166,22 @@ class CineverseProviderTest {
         val url = brand.baseUrl + path
         assertThrows(ErrorLoadingException::class.java) { runBlocking { provider.load(url) } }
         assertEquals(listOf(url), catalog.requested)
-        val error = assertThrows(ErrorLoadingException::class.java) {
-            runBlocking { provider.loadLinks(url, false, { error("Unexpected subtitle") }, { error("Unexpected stream") }) }
+    }
+
+    @Test
+    fun playbackFromASavedMovieOrEpisodeExplainsWhereToWatch() {
+        for (brand in CineverseBrand.entries) {
+            val catalog = Catalog(emptyList())
+            val provider = CineverseProvider(brand, catalog)
+            val titleUrl = "${brand.baseUrl}/details/sample-id/sample-title"
+            for (data in listOf(titleUrl, "$titleUrl#episode=episode-id")) {
+                val failure = assertThrows(ErrorLoadingException::class.java) {
+                    runBlocking { provider.loadLinks(data, false, { error("Unexpected subtitle") }, { error("Unexpected stream") }) }
+                }
+                assertTrue(failure.message.orEmpty().contains("catalog preview"))
+                assertTrue(failure.message.orEmpty().contains("${brand.displayName} website"))
+            }
+            assertTrue(catalog.requested.isEmpty())
         }
-        assertTrue(error.message.orEmpty().contains("playback is unavailable"))
     }
 }
