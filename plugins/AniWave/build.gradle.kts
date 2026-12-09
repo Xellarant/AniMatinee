@@ -17,3 +17,7 @@ dependencies {
     testImplementation("com.squareup.okhttp3:okhttp:5.3.2")
     testImplementation("org.jsoup:jsoup:1.22.1")
 }
+
+tasks.withType<Test>().configureEach {
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+}
