@@ -10,6 +10,28 @@ import org.jsoup.nodes.Element
 
 internal enum class AniWaveKind { ANIME, MOVIE, OVA }
 
+internal enum class AniWaveShelf(val label: String, private val path: String, private val query: String = "") {
+    LATEST("Recently Updated", "/series/", "status=&type=&order=update"),
+    DUBBED("English Dubbed", "/", "s=Dub"),
+    POPULAR("Popular", "/series/", "status=&type=&order=popular"),
+    ACTION("Action", "/genres/action/"),
+    COMEDY("Comedy", "/genres/comedy/"),
+    FANTASY("Fantasy", "/genres/fantasy/"),
+    MYSTERY("Mystery", "/genres/mystery/"),
+    ROMANCE("Romance", "/genres/romance/"),
+    SCI_FI("Sci-Fi", "/genres/sci-fi/"),
+    MOVIES("Movies", "/series/", "status=&type=movie&order=update");
+
+    // Keep the existing archive request usable after an extension update.
+    val data: String get() = if (this == LATEST) "catalog" else name
+
+    fun path(page: Int): String {
+        if (path == "/series/" && page > 1) return "$path?page=$page&$query"
+        val pagePath = if (page == 1) path else "${path}page/$page/"
+        return if (query.isEmpty()) pagePath else "$pagePath?$query"
+    }
+}
+
 internal data class AniWaveCard(
     val title: String,
     val url: String,
@@ -41,12 +63,13 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
     private val base = baseUrl.trimEnd('/')
     private val origin = URI(base)
 
-    suspend fun home(page: Int): AniWavePage {
+    suspend fun home(page: Int, shelf: AniWaveShelf = AniWaveShelf.LATEST): AniWavePage {
         if (page < 1) return AniWavePage(emptyList(), false)
-        // The homepage's “Latest Release → View All” links to this series archive.
-        // Its Next link carries the same filters and a one-based page parameter.
-        val pageParam = if (page == 1) "" else "page=$page&"
-        return listing("$base/series/?${pageParam}status=&type=&order=update")
+        val result = listing(base + shelf.path(page), URI(base + shelf.path(page + 1)))
+        // The source's Dub search can also match words in a title or description.
+        return if (shelf == AniWaveShelf.DUBBED) {
+            result.copy(cards = result.cards.filter { it.dubbed == true })
+        } else result
     }
 
     suspend fun search(query: String): List<AniWaveCard> {
@@ -55,7 +78,7 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
         return listing("$base/?s=$term").cards
     }
 
-    private suspend fun listing(url: String): AniWavePage {
+    private suspend fun listing(url: String, expectedNext: URI? = null): AniWavePage {
         val doc = Jsoup.parse(get(url), url)
         val list = doc.selectFirst(".postbody .listupd")
             ?: throw IOException("AniWave did not return its title list.")
@@ -69,10 +92,13 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
                 ?: return@mapNotNull null
             val kind = kind(link.selectFirst(".typez")?.text()) ?: return@mapNotNull null
             if (link.selectFirst(".epx")?.text().equals("Upcoming", ignoreCase = true)) return@mapNotNull null
-            AniWaveCard(title, titleUrl, poster(link), kind, dubStatus(link.selectFirst(".sb")?.text()))
+            val badge = dubStatus(link.selectFirst(".sb")?.text())
+            AniWaveCard(title, titleUrl, poster(link), kind, dubStatus(title, badge))
         }.distinctBy { it.url }
-        val next = doc.selectFirst(".postbody .hpage a.r[href]")?.absUrl("href")
-        return AniWavePage(cards, next != null && siteUri(next)?.path == "/series/")
+        val hasNext = expectedNext != null &&
+            doc.select(".postbody .hpage a.r[href], .postbody .pagination a.next.page-numbers[href]")
+                .any { siteUri(it.absUrl("href")) == expectedNext }
+        return AniWavePage(cards, hasNext)
     }
 
     suspend fun detail(url: String): AniWaveDetail? {
@@ -86,12 +112,13 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
         }.toMap()
         val kind = kind(fields["Type"]) ?: return null
         val poster = info.selectFirst(".thumb")?.let(::poster)
+        val edition = dubStatus(title)
         val episodes = doc.select(".eplister > ul > li > a[href]").mapNotNull { link ->
             val episodeUrl = siteUri(link.absUrl("href"))?.takeIf { WATCH_PATH.matches(it.path) }
                 ?: return@mapNotNull null
             val name = link.selectFirst(".epl-title")?.text()?.takeIf(String::isNotBlank)
             val number = link.selectFirst(".epl-num")?.text()?.toIntOrNull()
-            AniWaveEpisode(episodeUrl.toString(), number, name, poster, dubStatus(name))
+            AniWaveEpisode(episodeUrl.toString(), number, name, poster, dubStatus(name, edition))
         }.distinctBy { it.url }.asReversed() // The publisher lists newest first, including fractional specials.
 
         return AniWaveDetail(
@@ -130,11 +157,15 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
         else -> null
     }
 
-    private fun dubStatus(label: String?): Boolean? = when {
-        label == null -> null
-        DUB.containsMatchIn(label) -> true
-        SUB.containsMatchIn(label) -> false
-        else -> null
+    private fun dubStatus(label: String?, fallback: Boolean? = null): Boolean? {
+        // A series can put (Dub) before the episode number. A later episode-specific label wins.
+        val marker = AUDIO_MARKER.findAll(label.orEmpty()).lastOrNull() ?: return fallback
+        val language = marker.value.trim().removeSurrounding("(", ")").trim()
+        return when {
+            DUB.matches(language) -> true
+            SUB.matches(language) -> false
+            else -> null // A qualified edition such as (Spanish Dub) has no English audio claim.
+        }
     }
 
     private companion object {
@@ -143,7 +174,11 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
         val YEAR = Regex("""\b\d{4}\b""")
         val HOURS = Regex("""(\d+)\s*hr""")
         val MINUTES = Regex("""(\d+)\s*min""")
-        val DUB = Regex("""\bdub(?:bed)?\s*$""", RegexOption.IGNORE_CASE)
-        val SUB = Regex("""\bsub(?:bed)?\s*$""", RegexOption.IGNORE_CASE)
+        val AUDIO_MARKER = Regex(
+            """\([^()]*\b(?:dub(?:bed)?|sub(?:bed)?)\s*\)|\b(?:[\p{L}-]+\s+)?(?:dub(?:bed)?|sub(?:bed)?)\s*$""",
+            RegexOption.IGNORE_CASE,
+        )
+        val DUB = Regex("""(?:English\s+)?Dub(?:bed)?""", RegexOption.IGNORE_CASE)
+        val SUB = Regex("""(?:English\s+)?Sub(?:bed)?""", RegexOption.IGNORE_CASE)
     }
 }
