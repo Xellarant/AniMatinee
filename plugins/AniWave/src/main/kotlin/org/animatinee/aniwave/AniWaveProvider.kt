@@ -39,6 +39,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 // Keep the same client identity from the guest player request through MP4 startup and seeking.
 private const val GUEST_USER_AGENT = "AniMatinee-AniWave/1.0 (CloudStream)"
 private const val CX_ORIGIN = "https://aniwave.cx"
+private val guestCxPlayback = AniWaveCxPlayback()
 private val cxWatchPath = Regex("""/watch/(?:([a-z0-9]+(?:-[a-z0-9]+)*)-)?([1-9][0-9]*)/ep-([1-9][0-9]*)""")
 private val videoHeight = Regex("""(?i)\b(\d{3,4})p\b""")
 
@@ -82,7 +83,8 @@ private suspend fun <T> available(block: suspend () -> T): T? = try {
 internal class AniWaveProvider(
     private val get: suspend (String) -> String,
     postJson: suspend (String, String) -> String,
-    private val resolveCx: suspend (Int, Int, Boolean, String, Int?) -> AniWaveCxOptions = AniWaveCxPlayback()::resolve,
+    hasCxDub: suspend (Int, Int, String) -> Boolean = guestCxPlayback::hasDub,
+    private val resolveCx: suspend (Int, Int, Boolean, String, Int?) -> AniWaveCxOptions = guestCxPlayback::resolve,
 ) : MainAPI() {
     constructor(get: suspend (String) -> String = ::aniWaveGuestPage) : this(get, ::aniWaveGuestJson)
     override var name = "AniWave"
@@ -104,6 +106,7 @@ internal class AniWaveProvider(
     private val playback = AniWavePlayback(get)
     private val cx = AniWaveCxCatalog(CX_ORIGIN, get, postJson)
     private val match = AniWaveDubMatch(cx::search, cx::detail)
+    private val dubGaps = AniWaveDubGaps(hasCxDub)
 
     private val AniWaveKind.tvType: TvType
         get() = when (this) {
@@ -186,10 +189,15 @@ internal class AniWaveProvider(
                 it.plot = listOfNotNull("AniWave.cx lists these episodes for the matching edition. $edition availability is checked when you play.", detail.plot ?: matched.plot).joinToString("\n\n")
             }
         }
+        val alignedNumbers = if (matched == null) emptyMap() else detail.episodes.mapNotNull { ep ->
+            match.episode(detail, ep, matched)?.let { ep.url to it.number }
+        }.toMap()
+        val extraDubs = if (dubbed == true && matched != null) dubGaps.additions(detail, matched, alignedNumbers) else emptyList()
         fun bookmark(ep: AniWaveEpisode): String {
             val edition = ep.dubbed?.let { CxEdition.single(it) } ?: return ep.url
-            val sameEpisode = matched?.let { match.episode(detail, ep, it) } ?: return ep.url
-            val secondary = cxEpisodeUrl(matched.card, sameEpisode.number, edition)
+            val number = alignedNumbers[ep.url] ?: return ep.url
+            val card = matched?.card ?: return ep.url
+            val secondary = cxEpisodeUrl(card, number, edition)
             return ep.url.toHttpUrlOrNull()?.newBuilder()?.fragment("aniwave-${edition.key}=$secondary")?.build()?.toString() ?: ep.url
         }
         val response = if (type == TvType.AnimeMovie && detail.episodes.size <= 1) {
@@ -202,13 +210,17 @@ internal class AniWaveProvider(
                         false -> DubStatus.Subbed
                         null -> DubStatus.None
                     }
-                    addEpisodes(status, episodes.map { ep ->
+                    val originalEpisodes = episodes.map { ep ->
                         newEpisode(bookmark(ep), initializer = {
                             name = ep.title
                             episode = ep.number
                             posterUrl = ep.poster ?: item.poster
                         }, fix = false)
-                    })
+                    }
+                    if (status == DubStatus.Dubbed && matched != null && extraDubs.isNotEmpty()) {
+                        val additions = extraDubs.map { ep -> cxEpisode(matched.card, ep, CxEdition.DUB) }
+                        addEpisodes(status, (originalEpisodes + additions).sortedBy { it.episode })
+                    } else addEpisodes(status, originalEpisodes)
                 }
             }
         }
@@ -223,6 +235,14 @@ internal class AniWaveProvider(
         return response
     }
 
+    private fun cxEpisode(card: AniWaveCxCard, ep: AniWaveCxEpisode, edition: CxEdition) =
+        newEpisode(cxEpisodeUrl(card, ep.number, edition), initializer = {
+            episode = ep.number
+            name = ep.title
+            posterUrl = ep.poster ?: card.poster
+            description = ep.plot
+        }, fix = false)
+
     private suspend fun cxDetail(detail: AniWaveCxDetail, url: String, edition: CxEdition): LoadResponse {
         val item = detail.card
         val type = cxType(item.format)
@@ -232,14 +252,7 @@ internal class AniWaveProvider(
         } else {
             newAnimeLoadResponse(item.title, url, type) {
                 // The metadata lists episode numbers. Only a playback response confirms the audio for an episode.
-                addEpisodes(DubStatus.None, detail.episodes.map { ep ->
-                    newEpisode(cxEpisodeUrl(item, ep.number, edition), initializer = {
-                        episode = ep.number
-                        name = ep.title
-                        posterUrl = ep.poster ?: item.poster
-                        description = ep.plot
-                    }, fix = false)
-                })
+                addEpisodes(DubStatus.None, detail.episodes.map { ep -> cxEpisode(item, ep, edition) })
             }
         }
         response.posterUrl = item.poster

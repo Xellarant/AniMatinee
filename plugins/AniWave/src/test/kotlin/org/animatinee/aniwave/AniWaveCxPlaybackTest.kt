@@ -7,6 +7,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,6 +40,61 @@ class AniWaveCxPlaybackTest {
     private val defaultReply = status("by") + server("by", "Byse")
     private val video = "/api/m?k=fixture%2Bvideo%3D&delivery=public%2Fstream"
     private val captions = "/api/m?k=fixture%2Bcaptions%3D"
+
+    @Test fun dubAvailabilityUsesOneDefaultRequestAndNeverRequestsOtherMirrors() = runBlocking {
+        val title = "Solo Leveling Season 2"
+        val expected = n(1, 176496) + n(2, 13) + s(3, "dub") + s(6, title)
+        var requests = 0
+        val resolver = AniWaveCxPlayback { input ->
+            requests++
+            assertArrayEquals(expected, input)
+            status("by", episode = 13) + server("by", "Byse") + server("mc", "MyCloud") + source(video)
+        }
+        assertTrue(resolver.hasDub(176496, 13, title))
+        assertEquals(1, requests)
+        assertFalse(resolver.hasDub(0, 13, title))
+        assertFalse(resolver.hasDub(176496, 0, title))
+        assertEquals(1, requests)
+    }
+
+    @Test fun dubAvailabilityRequiresAnActiveReadyDubWithAnActualNativeVideo() = runBlocking {
+        for (reply in listOf(
+            status("by", audio = "sub") + server("by", "Byse") + source(video),
+            status("by", episode = 2) + server("by", "Byse") + source(video),
+            status("off") + server("by", "Other ready mirror") + source(video),
+            status("by") + server("by", "Byse", audio = "sub") + source(video),
+            status("by") + server("by", "Byse", ready = 0) + source(video),
+            status("by", mode = "frame") + server("by", "Byse", mode = "frame") + server("mc", "Alternative") + source(video),
+            defaultReply + n(1, 0) + source(video),
+            defaultReply + source(video, hls = 0),
+            defaultReply + source(video, mode = "frame"),
+            defaultReply + source("https://unrelated.example/api/m?k=x"),
+            defaultReply + source("https://user@aniwave.cx/api/m?k=x"),
+            defaultReply + caption(captions),
+            "<html>unavailable</html>".toByteArray(), ByteArray(270_000),
+        )) {
+            var calls = 0
+            val resolver = AniWaveCxPlayback { calls++; reply }
+            assertFalse(resolver.hasDub(21, 1, "Example"))
+            assertEquals(1, calls)
+        }
+    }
+
+    @Test fun dubAvailabilityCanRetryTransportFailureAndPropagatesCancellation() {
+        var calls = 0
+        val resolver = AniWaveCxPlayback {
+            if (++calls == 1) throw IOException("Offline")
+            defaultReply + source(video)
+        }
+        runBlocking {
+            assertFalse(resolver.hasDub(21, 1, "Example"))
+            assertTrue(resolver.hasDub(21, 1, "Example"))
+        }
+        assertEquals(2, calls)
+        assertThrows(CancellationException::class.java) {
+            runBlocking { AniWaveCxPlayback { throw CancellationException("closed") }.hasDub(21, 1, "Example") }
+        }
+    }
 
     @Test fun matchesGuestRequestAndPreservesFirstPartyHlsAndPublishedCaptions() = runBlocking {
         val resolver = AniWaveCxPlayback { request ->
