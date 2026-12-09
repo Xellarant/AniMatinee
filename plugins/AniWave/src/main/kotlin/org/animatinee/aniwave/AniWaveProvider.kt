@@ -130,15 +130,13 @@ internal class AniWaveProvider(
         if (request.data == AniWaveShelf.DUBBED.data) {
             val result = available { cx.home(page, AniWaveCxShelf.DUBBED) }
                 ?: return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
-            return newHomePageResponse(request, result.cards.map { cxCard(it, dubOnly = true) }, result.hasNext)
+            return newHomePageResponse(request, result.cards.map { cxCard(it, dubOnly = true) }, hasNext = result.hasNext)
         }
         val shelf = AniWaveShelf.entries.firstOrNull { it.data == request.data }
             ?: throw ErrorLoadingException("This AniWave category is unavailable.")
-        val result = catalog.home(page, shelf)
+        val result = available { catalog.home(page, shelf) }
+            ?: return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
         if (page == 1 && result.cards.isEmpty()) {
-            if (shelf == AniWaveShelf.LATEST) {
-                throw ErrorLoadingException("AniWave returned no titles for this connection.")
-            }
             return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
         }
         return newHomePageResponse(request, result.cards.map(::card), hasNext = result.hasNext)
@@ -155,7 +153,7 @@ internal class AniWaveProvider(
             val original = legacy.orEmpty()
             val additional = newer.orEmpty()
             val legacyNames = original.map { it.title.trim().lowercase() }.toSet()
-            buildList {
+            buildList<SearchResponse> {
                 for (i in 0 until maxOf(original.size, additional.size)) {
                     original.getOrNull(i)?.let { add(card(it)) }
                     additional.getOrNull(i)?.let { add(cxCard(it, false, it.title.trim().lowercase() in legacyNames)) }
