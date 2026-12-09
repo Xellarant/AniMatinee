@@ -5,8 +5,8 @@
       "AniMatinee"
     ],
     "description": "AniWave anime catalog, episode previews and guest playback on supported players",
-    "fileHash": "sha256-023de120892671831d14525d05bae303e5e96cfe9d5c711556626198ca4c10bd",
-    "fileSize": 28477,
+    "fileHash": "sha256-eb12ef5119f2bc29249b914c99f6ceb717da681638ba7c7e432e57104c60fe49",
+    "fileSize": 31554,
     "internalName": "AniWave",
     "language": "en",
     "name": "AniWave",
@@ -17,8 +17,8 @@
       "AnimeMovie",
       "OVA"
     ],
-    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/AniWave/71/AniWave.cs3",
-    "version": 71
+    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/AniWave/78/AniWave.cs3",
+    "version": 78
   },
   {
     "apiVersion": 1,
