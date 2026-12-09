@@ -30,6 +30,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Interceptor
 
 // An app-local bookmark. Only Pluto identifiers are persisted; the fragment is
@@ -37,6 +38,7 @@ import okhttp3.Interceptor
 private const val BOOKMARK_PREFIX = "https://pluto.tv/#animatinee-vod/"
 private val bookmarkPattern = Regex("""(movie|series)/([A-Za-z0-9_-]{1,128})(?:/episode/([A-Za-z0-9_-]{1,128}))?""")
 private val animeLabel = Regex("""\banime\b""", RegexOption.IGNORE_CASE)
+private val englishEdition = Regex("""(?:\(English Dub(?:bed)?\)|\[English-Language Version\])\s*$""", RegexOption.IGNORE_CASE)
 
 private data class Bookmark(val type: String, val titleId: String, val episodeId: String? = null) {
     val url: String
@@ -55,11 +57,38 @@ private data class Bookmark(val type: String, val titleId: String, val episodeId
     }
 }
 
-private data class Catalog(
+private class Catalog(
     val shelves: List<PlutoCategory>,
-    val animeIds: Set<String>,
+    initialAnimeIds: Set<String>,
     val fetchedAtNanos: Long,
-)
+) {
+    @Volatile var animeIds = initialAnimeIds
+        private set
+    private val homeLock = Mutex()
+    private var homeShelves: List<PlutoCategory>? = null
+
+    private fun englishEditions(): List<PlutoTitle> = shelves.asSequence().flatMap { it.items }.filter {
+        englishEdition.containsMatchIn(it.name) && (it.id in animeIds || animeLabel.containsMatchIn(it.genre.orEmpty()))
+    }.toList()
+
+    suspend fun home(client: PlutoClient): List<PlutoCategory> = homeLock.withLock {
+        homeShelves?.let { return@withLock it }
+        val existing = shelves.firstOrNull { it.name.equals(ENGLISH_ANIME_CATEGORY, ignoreCase = true) }
+        val curated = existing ?: try {
+            withTimeoutOrNull(8_000) { client.englishAnimeShelf() }
+        } catch (_: IOException) {
+            null
+        }
+        // Edition names and Pluto's own shelf identify English audio at catalog
+        // level. The player still gets its actual tracks from the selected HLS master.
+        val english = curated?.takeIf { it.items.isNotEmpty() } ?: PlutoCategory("Anime in English", englishEditions())
+        val result = if (english.items.isEmpty()) shelves else {
+            animeIds = animeIds + english.items.map { it.id }
+            listOf(english) + shelves.filterNot { it === existing }
+        }
+        result.also { homeShelves = it }
+    }
+}
 
 internal class PlutoProvider(
     private val client: PlutoClient = PlutoClient(),
@@ -125,7 +154,7 @@ internal class PlutoProvider(
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         if (page > 1) return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
         val catalog = catalog()
-        val shelves = catalog.shelves.map { shelf ->
+        val shelves = catalog.home(client).map { shelf ->
             HomePageList(shelf.name, shelf.items.distinctBy { it.id }.map { searchResult(it, catalog.animeIds) })
         }
         return newHomePageResponse(shelves, hasNext = false)

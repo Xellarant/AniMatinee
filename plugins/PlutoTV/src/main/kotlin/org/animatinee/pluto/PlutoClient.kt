@@ -28,6 +28,7 @@ import okhttp3.Request
 import okhttp3.Response
 
 internal data class PlutoCategory(val name: String, val items: List<PlutoTitle>)
+internal const val ENGLISH_ANIME_CATEGORY = "Anime Favorites in English"
 
 internal data class PlutoTitle(
     val id: String, val type: String, val name: String, val genre: String?,
@@ -55,15 +56,40 @@ internal class PlutoClient(
     private var cachedGuest: Guest? = null
 
     suspend fun categories(): List<PlutoCategory> = withGuest { guest ->
+        categoryPage(guest, includeItems = true).categories
+            ?.mapNotNull { it?.toShelf() } ?: throw IOException("Pluto TV returned no category list.")
+    }
+
+    private suspend fun categoryPage(guest: Guest, includeItems: Boolean, page: Int? = null, offset: Int? = null): Categories {
         val url = guest.vod.newBuilder().addPathSegments("v4/vod/categories")
-            .addQueryParameter("includeItems", "true").build()
-        val categories = fetch(url, guest.bearer, Categories::class.java).categories
-            ?: throw IOException("Pluto TV returned no category list.")
-        categories.filterNotNull().mapNotNull { row ->
-            val name = row.name?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-            val items = row.items ?: throw IOException("Pluto TV returned an incomplete category.")
-            PlutoCategory(name, items.mapNotNull { it?.title() })
+            .addQueryParameter("includeItems", includeItems.toString())
+        page?.let { url.addQueryParameter("page", it.toString()) }
+        offset?.let { url.addQueryParameter("offset", it.toString()) }
+        return fetch(url.build(), guest.bearer, Categories::class.java)
+    }
+
+    suspend fun englishAnimeShelf(): PlutoCategory? = withGuest { guest ->
+        // Pluto's offset is the page size. Find the shelf in the lightweight
+        // names-only directory, then load only that shelf's VOD cards.
+        for (page in 1..MAX_DIRECTORY_PAGES) {
+            val directory = categoryPage(guest, false, page, DIRECTORY_PAGE_SIZE)
+            val rows = directory.categories ?: break
+            if (directory.page != page || directory.offset != DIRECTORY_PAGE_SIZE) break
+            val index = rows.indexOfFirst { it?.name.equals(ENGLISH_ANIME_CATEGORY, ignoreCase = true) }
+            if (index >= 0) {
+                val id = validId(rows[index]?.id) ?: break
+                val position = (page - 1) * DIRECTORY_PAGE_SIZE + index + 1
+                val result = categoryPage(guest, true, position, 1)
+                // A rotation between requests must not present a different genre as English audio.
+                val match = result.categories?.singleOrNull()
+                return@withGuest match?.takeIf {
+                    result.page == position && result.offset == 1 && it.id == id &&
+                        it.name.equals(ENGLISH_ANIME_CATEGORY, ignoreCase = true)
+                }?.toShelf()
+            }
+            if (page >= (directory.totalPages ?: 1) || rows.size != DIRECTORY_PAGE_SIZE) break
         }
+        null
     }
 
     suspend fun search(query: String): List<PlutoTitle> {
@@ -214,10 +240,22 @@ internal class PlutoClient(
         var stitcher: String? = null
     }
 
-    private class Categories { var categories: List<Category?>? = null }
+    private class Categories {
+        var categories: List<Category?>? = null
+        var page: Int? = null
+        var offset: Int? = null
+        var totalPages: Int? = null
+    }
     private class Category {
+        @set:JsonProperty("_id") var id: String? = null
         var name: String? = null
         var items: List<Item?>? = null
+
+        fun toShelf(): PlutoCategory? {
+            val shelfName = name?.takeIf(String::isNotBlank) ?: return null
+            val entries = items ?: throw IOException("Pluto TV returned an incomplete category.")
+            return PlutoCategory(shelfName, entries.mapNotNull { it?.title() })
+        }
     }
 
     private class Search { var data: List<Hit?>? = null }
@@ -296,6 +334,8 @@ internal class PlutoClient(
     }
 
     private companion object {
+        const val DIRECTORY_PAGE_SIZE = 1000
+        const val MAX_DIRECTORY_PAGES = 4
         const val MAX_JSON_BYTES = 25L * 1024 * 1024
         val ID = Regex("[A-Za-z0-9_-]{1,128}")
         val TOKEN = Regex("[A-Za-z0-9._~+/=-]{1,16384}")
