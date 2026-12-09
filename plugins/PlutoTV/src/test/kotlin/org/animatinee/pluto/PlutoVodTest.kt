@@ -300,6 +300,25 @@ class PlutoVodTest {
     }
 
     @Test
+    fun genericPlutoImageYieldsToEpisodeScreenshotOrSeriesArtwork() = runBlocking {
+        val generic = "$imageBase/assets/images/default/vod.screenshot16_9-default.jpg"
+        val still = "$imageBase/episodes/episode03/screenshot16_9.jpg?fm=jpg&h=540&w=960"
+        val banner = "$imageBase/series/series02/featuredImage.jpg"
+        for ((cover, expected) in listOf(still to still, generic to banner)) {
+            val artwork = mapOf(
+                "detail-series" to """"featuredImage":{"path":"$banner"}""",
+                "episode" to """
+                    "poster16_9":{"path":"$generic"},
+                    "covers":[{"aspectRatio":"16:9","url":"$cover"}]
+                """.trimIndent(),
+            )
+            val provider = PlutoProvider(Fixture(artwork).client)
+            val series = provider.load("https://pluto.tv/#animatinee-vod/series/series02") as TvSeriesLoadResponse
+            assertEquals(expected, series.episodes.single().posterUrl)
+        }
+    }
+
+    @Test
     fun episodeCanUseItsRemainingCoverWhenSeriesArtworkIsMissing() = runBlocking {
         val artwork = mapOf("episode" to """
             "covers":[{"aspectRatio":"1:1","url":"$imageBase/only-cover.jpg"}]

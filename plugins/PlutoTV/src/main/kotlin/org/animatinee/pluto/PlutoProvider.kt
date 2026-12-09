@@ -181,7 +181,7 @@ internal class PlutoProvider(
             val episodes = client.episodes(ref.titleId).map { item ->
                 newEpisode(ref.copy(episodeId = item.id).url, initializer = {
                     name = item.name
-                    posterUrl = item.posterUrl
+                    posterUrl = item.posterUrl ?: title.backgroundPosterUrl ?: title.posterUrl
                     season = item.season
                     episode = item.number
                     description = item.description
