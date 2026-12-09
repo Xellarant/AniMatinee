@@ -4,6 +4,27 @@
     "authors": [
       "AniMatinee"
     ],
+    "description": "AniWave anime catalog, episode previews and guest playback on supported players",
+    "fileHash": "sha256-71f58c1271a7e06afc0517be95004a9b6587ec85c7aff2cb15ed5882981e6a42",
+    "fileSize": 28322,
+    "internalName": "AniWave",
+    "language": "en",
+    "name": "AniWave",
+    "repositoryUrl": "https://github.com/Xellarant/AniMatinee",
+    "status": 3,
+    "tvTypes": [
+      "Anime",
+      "AnimeMovie",
+      "OVA"
+    ],
+    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/AniWave/57/AniWave.cs3",
+    "version": 57
+  },
+  {
+    "apiVersion": 1,
+    "authors": [
+      "AniMatinee"
+    ],
     "description": "RetroCrush and Midnight Pulp on-demand catalog previews",
     "fileHash": "sha256-4d83da4cbebb943d154f3d96248afe5280d00ca7810addd2477c0dd74f3008ae",
     "fileSize": 30509,
