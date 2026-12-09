@@ -5,29 +5,66 @@ import com.fasterxml.jackson.core.JsonProcessingException
 import com.fasterxml.jackson.databind.ObjectMapper
 import java.net.URI
 import java.net.URISyntaxException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import okio.ByteString.Companion.decodeBase64
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 
-internal data class AniWaveStream(val url: String, val height: Int?)
+internal data class AniWaveStream(val url: String, val height: Int?, val server: String? = null)
 
 internal class AniWavePlayback(private val get: suspend (String) -> String) {
     private val mapper = ObjectMapper()
+    private val playerRequests = Semaphore(3)
 
     suspend fun resolve(episodeUrl: String): List<AniWaveStream> {
-        if (httpsUri(episodeUrl)?.host != "aniwave.si") return emptyList()
+        val location = httpsUri(episodeUrl)?.takeIf { it.host == "aniwave.si" } ?: return emptyList()
         val episode = Jsoup.parse(get(episodeUrl), episodeUrl)
-        // Use the episode's selected player. Other hosts, download buttons and page ads
-        // have independent playback flows and are not native media sources.
-        val iframe = episode.selectFirst("#pembed iframe[src]")?.absUrl("src") ?: return emptyList()
-        val player = httpsUri(iframe) ?: return emptyList()
-        if (player.host != "www.blogger.com" || player.rawPath != "/video.g") return emptyList()
-
-        // CDN URLs expire. Fetch the episode and its current player every time loadLinks runs.
-        val document = Jsoup.parse(get(iframe))
-        return document.select("c-wiz[data-p]").flatMap { formats(it.attr("data-p")) }
-            .distinctBy { it.url }
+        // Signed media URLs expire. Resolve the publisher's distinct players on each playback attempt.
+        return coroutineScope {
+            players(episode, location).map { (player, label) ->
+                async { playerRequests.withPermit { resolvePlayer(player, label) } }
+            }.awaitAll().flatten().distinctBy { it.url }
+        }
     }
 
-    private fun formats(payload: String): List<AniWaveStream> {
+    private fun players(episode: Document, location: URI): Map<String, String?> {
+        val players = linkedMapOf<String, String?>()
+        fun add(iframe: Element?, label: String?) {
+            val raw = iframe?.attr("src")?.trim() ?: return
+            val uri = httpsUri(raw, location) ?: return
+            if (uri.host != "www.blogger.com" || uri.rawPath != "/video.g") return
+            val url = uri.toString()
+            players[url] = players[url] ?: label
+        }
+        add(episode.selectFirst("#pembed iframe[src]"), null)
+        // The site's server selector stores each option's iframe as Base64-encoded HTML.
+        for (option in episode.select("select.mirror[name=mirror] option[value]")) {
+            val markup = option.attr("value").decodeBase64()?.utf8() ?: continue
+            val iframe = Jsoup.parseBodyFragment(markup, episode.location()).selectFirst("iframe[src]")
+            add(iframe, option.text().trim().takeIf { it.isNotEmpty() })
+        }
+        return players
+    }
+
+    private suspend fun resolvePlayer(url: String, label: String?): List<AniWaveStream> {
+        val page = try {
+            get(url)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // An unavailable mirror must not discard links from its siblings.
+            return emptyList()
+        }
+        return Jsoup.parse(page).select("c-wiz[data-p]").flatMap { formats(it.attr("data-p"), label) }
+    }
+
+    private fun formats(payload: String, label: String?): List<AniWaveStream> {
         // Blogger's data-p uses %.@. as the opening array delimiter. Field 7 of its
         // video record (outer field 7) contains the actual JSON player response.
         if (!payload.startsWith("%.@.")) return emptyList()
@@ -51,12 +88,13 @@ internal class AniWavePlayback(private val get: suspend (String) -> String) {
             if (uri.host?.endsWith(".googlevideo.com") != true || uri.rawPath != "/videoplayback") {
                 return@mapNotNull null
             }
-            AniWaveStream(url, item.path("height").asInt().takeIf { it > 0 })
+            AniWaveStream(url, item.path("height").asInt().takeIf { it > 0 }, label)
         }
     }
 
-    private fun httpsUri(value: String): URI? = try {
-        URI(value).takeIf {
+    private fun httpsUri(value: String, base: URI? = null): URI? = try {
+        val parsed = URI(value)
+        (base?.resolve(parsed) ?: parsed).takeIf {
             it.scheme == "https" && it.host != null && it.rawUserInfo == null &&
                 (it.port == -1 || it.port == 443) && it.rawFragment == null
         }

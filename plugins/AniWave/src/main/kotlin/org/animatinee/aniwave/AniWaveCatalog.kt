@@ -5,6 +5,8 @@ import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URLEncoder
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
@@ -12,21 +14,31 @@ internal enum class AniWaveKind { ANIME, MOVIE, OVA }
 
 internal enum class AniWaveShelf(val label: String, private val path: String, private val query: String = "") {
     LATEST("Recently Updated", "/series/", "status=&type=&order=update"),
-    DUBBED("English Dubbed", "/", "s=Dub"),
     POPULAR("Popular", "/series/", "status=&type=&order=popular"),
     ACTION("Action", "/genres/action/"),
     COMEDY("Comedy", "/genres/comedy/"),
     FANTASY("Fantasy", "/genres/fantasy/"),
     MYSTERY("Mystery", "/genres/mystery/"),
     ROMANCE("Romance", "/genres/romance/"),
+    ECCHI_EROTICA("Ecchi / Erotica", "/series/", "status=&type=&order=update"),
     SCI_FI("Sci-Fi", "/genres/sci-fi/"),
-    MOVIES("Movies", "/series/", "status=&type=movie&order=update");
+    MOVIES("Movies", "/series/", "status=&type=movie&order=update"),
+    DUBBED("English Dubbed (playback unverified)", "/", "s=Dub");
 
     // Keep the existing archive request usable after an extension update.
     val data: String get() = if (this == LATEST) "catalog" else name
 
-    fun path(page: Int): String {
-        if (path == "/series/" && page > 1) return "$path?page=$page&$query"
+    fun path(page: Int, genre: String? = null): String {
+        if (path == "/series/") {
+            val pageParam = if (page == 1) "" else "page=$page&"
+            // The search form submits genre[], and the publisher's Next link indexes it as genre[0].
+            val genreParam = when {
+                genre == null -> ""
+                page == 1 -> "genre%5B%5D=$genre&"
+                else -> "genre%5B0%5D=$genre&"
+            }
+            return "$path?$pageParam$genreParam$query"
+        }
         val pagePath = if (page == 1) path else "${path}page/$page/"
         return if (query.isEmpty()) pagePath else "$pagePath?$query"
     }
@@ -62,14 +74,55 @@ internal data class AniWaveDetail(
 internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String) -> String) {
     private val base = baseUrl.trimEnd('/')
     private val origin = URI(base)
+    private val genrePageLock = Mutex()
+    private val genrePages = mutableMapOf<String, AniWavePage>()
 
     suspend fun home(page: Int, shelf: AniWaveShelf = AniWaveShelf.LATEST): AniWavePage {
         if (page < 1) return AniWavePage(emptyList(), false)
+        if (shelf == AniWaveShelf.ECCHI_EROTICA) return ecchiAndErotica(page)
         val result = listing(base + shelf.path(page), URI(base + shelf.path(page + 1)))
         // The source's Dub search can also match words in a title or description.
         return if (shelf == AniWaveShelf.DUBBED) {
             result.copy(cards = result.cards.filter { it.dubbed == true })
         } else result
+    }
+
+    private suspend fun ecchiAndErotica(requestedPage: Int): AniWavePage = genrePageLock.withLock {
+        // Selecting both checkboxes on AniWave only returns titles tagged with both genres.
+        // Cache individual archive pages until home refresh so scrolling can reuse earlier results.
+        if (requestedPage == 1) genrePages.clear()
+        val shelf = AniWaveShelf.ECCHI_EROTICA
+        var genres = listOf("ecchi", "erotica")
+        val seen = mutableSetOf<String>()
+        var archivePage = 1
+        var visiblePage = 0
+        while (genres.isNotEmpty()) {
+            val more = mutableListOf<String>()
+            val groups = mutableListOf<List<AniWaveCard>>()
+            for (genre in genres) {
+                val url = base + shelf.path(archivePage, genre)
+                val result = genrePages.getOrPut(url) {
+                    listing(url, URI(base + shelf.path(archivePage + 1, genre)))
+                }
+                groups.add(result.cards)
+                if (result.hasNext) more.add(genre)
+            }
+            // Alternate the two genres so both are visible from the start of the TV row.
+            val cards = mutableListOf<AniWaveCard>()
+            for (index in 0 until groups.maxOf { it.size }) {
+                for (group in groups) {
+                    val card = group.getOrNull(index) ?: continue
+                    if (seen.add(card.url)) cards.add(card)
+                }
+            }
+            if (cards.isNotEmpty()) {
+                visiblePage++
+                if (visiblePage == requestedPage) return@withLock AniWavePage(cards, more.isNotEmpty())
+            }
+            genres = more
+            archivePage++
+        }
+        AniWavePage(emptyList(), false)
     }
 
     suspend fun search(query: String): List<AniWaveCard> {

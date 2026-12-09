@@ -101,7 +101,10 @@ internal class AniWaveProvider(get: suspend (String) -> String = ::aniWaveGuestP
             }
         }
         response.posterUrl = item.poster
-        response.plot = detail.plot
+        response.plot = if (detail.episodes.isEmpty()) {
+            val notice = "AniWave has no episode links for this edition."
+            detail.plot?.let { "$notice\n\n$it" } ?: notice
+        } else detail.plot
         response.tags = detail.tags
         response.year = detail.year
         response.duration = detail.durationMinutes
@@ -118,7 +121,8 @@ internal class AniWaveProvider(get: suspend (String) -> String = ::aniWaveGuestP
         val streams = playback.resolve(data)
         if (streams.isEmpty()) throw ErrorLoadingException("No supported guest player is available for this AniWave episode.")
         for (stream in streams) {
-            callback(newExtractorLink(name, name, stream.url, ExtractorLinkType.VIDEO) {
+            val displayName = stream.server?.let { "$name · $it" } ?: name
+            callback(newExtractorLink(name, displayName, stream.url, ExtractorLinkType.VIDEO) {
                 headers = mapOf("User-Agent" to GUEST_USER_AGENT)
                 stream.height?.let { quality = it }
             })
