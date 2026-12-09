@@ -23,6 +23,99 @@ class AniWaveDubMatchTest {
     )
     private val dubEpisode = AniWaveCxEpisode(2, null, null, null, null)
     private val target = AniWaveCxDetail(card, null, null, 2024, emptyList(), null, listOf(dubEpisode))
+    private val soloTitle = "Solo Leveling Season 2: Arise from the Shadow"
+    private val soloSub = "https://aniwave.si/series/solo-leveling-season-2-arise-from-the-shadow/"
+    private val soloCard = card.copy(
+        id = 176496, title = soloTitle, year = 2025,
+        url = "https://aniwave.cx/watch/solo-leveling-season-2-arise-from-the-shadow-176496/ep-1",
+    )
+    private val soloFinale = dubEpisode.copy(number = 13, title = "On to the Next Target")
+    private val soloDetail = target.copy(card = soloCard, year = 2025, episodes = listOf(soloFinale))
+    private val subFinale = AniWaveEpisode(
+        "https://aniwave.si/solo-leveling-season-2-arise-from-the-shadow-episode-13-english-subbed/",
+        13, "$soloTitle Episode 13 English Subbed", null, false,
+    )
+    private val soloLegacy = legacy.copy(
+        card = legacy.card.copy(title = soloTitle, url = soloSub, dubbed = false),
+        year = 2025, episodes = listOf(subFinale),
+    )
+
+    @Test fun coldSoloSeasonBookmarksFindTheirOwnEditionsWithoutSearch() = runBlocking {
+        var searches = 0
+        var details = 0
+        val eighth = dubEpisode.copy(number = 8)
+        val all = soloDetail.copy(episodes = listOf(eighth, soloFinale))
+        val match = AniWaveDubMatch({
+            searches++
+            throw IOException("HTTP 429")
+        }, {
+            details++
+            assertEquals(soloCard.url, it)
+            all
+        })
+        assertEquals(all, match.series(soloLegacy))
+        assertEquals(soloFinale, match.episode(soloLegacy, subFinale, all))
+        val fromDub = subFinale.copy(
+            number = 8, title = "$soloTitle (Dub) Episode 8", dubbed = true,
+            url = "https://aniwave.si/solo-leveling-season-2-arise-from-the-shadow-dub-episode-8/",
+        )
+        val dub = soloLegacy.copy(
+            card = soloLegacy.card.copy(title = "$soloTitle (Dub)", url = soloSub.dropLast(1) + "-dub/", dubbed = true),
+            episodes = listOf(fromDub),
+        )
+        assertEquals(all, match.series(dub))
+        assertEquals(eighth, match.episode(dub, fromDub, all))
+        assertNull(match.episode(dub, subFinale, all))
+        assertEquals(all, match.series(soloLegacy))
+        assertEquals(0, searches)
+        assertEquals(2, details)
+    }
+
+    @Test fun staleSoloIdentityFallsBackToOneOrdinarySearchAndValidatesTheReplacement() = runBlocking {
+        val replacement = soloCard.copy(id = 123, url = "https://example.test/new-catalog-identity")
+        val wrong = listOf(
+            soloDetail.copy(card = soloCard.copy(id = 42)),
+            soloDetail.copy(year = 2024),
+            soloDetail.copy(card = soloCard.copy(title = "Solo Leveling")),
+            soloDetail.copy(card = soloCard.copy(format = "MOVIE")),
+        )
+        for (stale in wrong) {
+            var searches = 0
+            val details = mutableListOf<String>()
+            val updated = soloDetail.copy(card = replacement)
+            val match = AniWaveDubMatch({
+                searches++
+                assertEquals(soloTitle, it)
+                listOf(replacement)
+            }, { url ->
+                details.add(url)
+                if (url == soloCard.url) stale else updated
+            })
+            assertEquals(updated, match.series(soloLegacy))
+            assertEquals(1, searches)
+            assertEquals(listOf(soloCard.url, replacement.url), details)
+        }
+    }
+
+    @Test fun failedSoloMetadataAndOtherSeasonsLeaveTheLegacyEditionIntact() = runBlocking {
+        var searches = 0
+        val unavailable = AniWaveDubMatch({ searches++; throw IOException("HTTP 429") }, { throw IOException("Offline") })
+        assertNull(unavailable.series(soloLegacy))
+        assertEquals(1, searches)
+        var details = 0
+        val contradicted = AniWaveDubMatch({ listOf(soloCard) }, {
+            details++
+            soloDetail.copy(card = soloCard.copy(id = 999))
+        })
+        assertNull(contradicted.series(soloLegacy))
+        assertEquals(1, details)
+        val firstSeason = soloLegacy.copy(
+            card = soloLegacy.card.copy(title = "Solo Leveling", url = "https://aniwave.si/series/solo-leveling/"),
+            year = 2024, episodes = listOf(subFinale.copy(title = "Solo Leveling Episode 13 English Subbed")),
+        )
+        val newerSeason = AniWaveDubMatch({ listOf(soloCard) }, { throw AssertionError("Other season must not be fetched") })
+        assertNull(newerSeason.series(firstSeason))
+    }
 
     @Test fun exactPublishedIdentityAndNumberSurviveDifferentOrder() = runBlocking {
         var searches = 0

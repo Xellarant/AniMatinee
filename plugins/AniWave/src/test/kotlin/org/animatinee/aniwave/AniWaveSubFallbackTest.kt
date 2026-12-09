@@ -56,18 +56,25 @@ class AniWaveSubFallbackTest {
     }
 
     private suspend fun savedSubBookmark(): String {
+        var detailRequests = 0
+        var searches = 0
         val provider = AniWaveProvider({ url ->
             when (url) {
                 series -> legacy
-                cxInfo -> info
+                cxInfo -> { detailRequests++; info }
                 else -> error("Unexpected fixture URL")
             }
-        }, { _, _ -> search })
+        }, { _, _ -> searches++; throw IOException("Title search unavailable") })
         val show = provider.load(series) as AnimeLoadResponse
-        return show.episodes.getValue(DubStatus.Subbed).single().data.also { assertTrue(it.startsWith("$episode#aniwave-sub=")) }
+        val saved = show.episodes.getValue(DubStatus.Subbed).single()
+        assertEquals(13, saved.episode)
+        assertTrue(saved.data.startsWith("$episode#aniwave-sub="))
+        assertEquals(1, detailRequests)
+        assertEquals(0, searches)
+        return saved.data
     }
 
-    @Test fun savedMatchRetainsExactSubAndCaptionsAfterRestartWithSiOffline() = runBlocking {
+    @Test fun soloBookmarkEnrichedDuringSearchOutagePlaysTheExactSubAfterRestartWithSiOffline() = runBlocking {
         val bookmark = savedSubBookmark()
         val cold = AniWaveProvider({ url ->
             assertEquals(episode, url)
@@ -77,7 +84,9 @@ class AniWaveSubFallbackTest {
         val captions = mutableListOf<SubtitleFile>()
         assertTrue(cold.loadLinks(bookmark, false, { captions += it }, { links += it }))
         assertTrue(links.single().name.contains("Subbed"))
+        assertEquals("https://media.test/sub.m3u8", links.single().url)
         assertEquals("English", captions.single().lang)
+        assertEquals("https://media.test/sub.vtt", captions.single().url)
     }
 
     @Test fun oldBareBookmarkEmitsOriginalBeforeTheBackupLookupFinishes() = runBlocking {
@@ -106,34 +115,47 @@ class AniWaveSubFallbackTest {
         assertEquals(1, fetched.count { it == episode })
     }
 
-    @Test fun oldBareBookmarkWithNoNativePlayerStillRecoversOnlySub() = runBlocking {
+    @Test fun coldBareSoloEpisodeFindsTheExactSubAndCaptionsWhenTitleSearchIsDown() = runBlocking {
+        var detailRequests = 0
+        var searches = 0
         val provider = AniWaveProvider({ url ->
             when (url) {
                 episode -> watch("https://unsupported.test/iframe")
                 series -> legacy
-                cxInfo -> info
+                cxInfo -> { detailRequests++; info }
                 else -> error("Unexpected fixture URL")
             }
-        }, { _, _ -> search }) { id, ep, dub, _, _ -> cxResult(id, ep, dub) }
+        }, { _, _ -> searches++; throw IOException("Title search unavailable") }) { id, ep, dub, name, _ ->
+            assertEquals(title, name)
+            cxResult(id, ep, dub)
+        }
         val links = mutableListOf<ExtractorLink>()
-        assertTrue(provider.loadLinks(episode, false, {}, { links += it }))
+        val captions = mutableListOf<SubtitleFile>()
+        assertTrue(provider.loadLinks(episode, false, { captions += it }, { links += it }))
         assertEquals("https://media.test/sub.m3u8", links.single().url)
+        assertEquals("https://media.test/sub.vtt", captions.single().url)
+        assertEquals("English", captions.single().lang)
+        assertEquals(1, detailRequests)
+        assertEquals(0, searches)
     }
 
-    @Test fun healthyLegacyPlayerSurvivesCatalogOutageAndUnverifiedParentsNeverSearch() = runBlocking {
-        for (article in listOf(watch(), watch().replace("English Subbed", ""))) {
+    @Test fun unknownSeriesKeepsItsLegacyPlayerDuringSearchOutageAndUnverifiedParentsNeverSearch() = runBlocking {
+        fun unknown(value: String) = value.replace("solo-leveling-season-2-arise-from-the-shadow", "fixture-academy-season-2")
+            .replace(title, "Fixture Academy Season 2")
+        val unknownWatch = unknown(watch())
+        for (article in listOf(unknownWatch, unknownWatch.replace("English Subbed", ""))) {
             val hasEdition = article.contains("English Subbed")
             var lookups = 0
             val provider = AniWaveProvider({ url ->
                 when (url) {
-                    episode -> article
+                    unknown(episode) -> article
                     player -> bloggerPage()
-                    series -> legacy
+                    unknown(series) -> unknown(legacy)
                     else -> error("Unexpected fixture URL")
                 }
             }, { _, _ -> lookups++; throw IOException("Offline") }) { _, _, _, _, _ -> error("No verified alternative") }
             val links = mutableListOf<ExtractorLink>()
-            assertTrue(provider.loadLinks(episode, false, {}, { links += it }))
+            assertTrue(provider.loadLinks(unknown(episode), false, {}, { links += it }))
             assertEquals(listOf(primary), links.map { it.url })
             assertEquals(if (hasEdition) 1 else 0, lookups)
         }
