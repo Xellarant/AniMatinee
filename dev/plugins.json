@@ -49,8 +49,8 @@
       "Bnyro"
     ],
     "description": "Pluto TV on-demand films and series, with anime shelves first",
-    "fileHash": "sha256-d5f715ad6d7d0474ce8f4f3b48a134d80938dd8d41219960c037973b323b5edd",
-    "fileSize": 62095,
+    "fileHash": "sha256-c3df0c546bb3d0960cb5a223448e07f8fa62a9e1f249cbcd61803f3c449152bf",
+    "fileSize": 62191,
     "internalName": "PlutoTV",
     "language": "en",
     "name": "PlutoTV",
@@ -62,7 +62,7 @@
       "Movie",
       "TvSeries"
     ],
-    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/PlutoTV/90/PlutoTV.cs3",
-    "version": 90
+    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/PlutoTV/139/PlutoTV.cs3",
+    "version": 139
   }
 ]
