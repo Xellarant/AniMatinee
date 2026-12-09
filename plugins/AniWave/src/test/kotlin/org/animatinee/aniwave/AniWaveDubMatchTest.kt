@@ -98,7 +98,7 @@ class AniWaveDubMatchTest {
         """.trimIndent()
         val link = """<a href="$seriesUrl">Dragon Ball Daima (Dub)</a>"""
         val heading = "Dragon Ball Daima (Dub) Episode 2"
-        assertEquals(AniWaveSavedEpisode(seriesUrl, 2), match.parentSeries(watchUrl, html(heading, link)))
+        assertEquals(AniWaveSavedEpisode(seriesUrl, 2, true), match.parentSeries(watchUrl, html(heading, link)))
         assertNull(match.parentSeries(watchUrl, html(heading, "")))
         assertNull(match.parentSeries(watchUrl, html("Dragon Ball Daima (Sub) Episode 2", link)))
         assertNull(match.parentSeries(watchUrl, html("$heading.5", link)))
@@ -119,5 +119,60 @@ class AniWaveDubMatchTest {
         }
         val cancelled = AniWaveDubMatch({ throw CancellationException("cancel") }, { target })
         assertThrows(CancellationException::class.java) { runBlocking { cancelled.series(legacy) } }
+    }
+
+    @Test fun plainTvSeriesKeepsItsExplicitlySubtitledEpisode() = runBlocking {
+        val ep = sourceEpisode.copy(
+            url = "https://aniwave.si/dragon-ball-daima-episode-2-english-subbed/",
+            title = "Dragon Ball Daima Episode 2 English Subbed", dubbed = false,
+        )
+        val source = legacy.copy(
+            card = legacy.card.copy(title = "Dragon Ball Daima", url = "https://aniwave.si/series/dragon-ball-daima/", dubbed = false),
+            episodes = listOf(ep),
+        )
+        val match = AniWaveDubMatch({ listOf(card) }, { target })
+        assertEquals(false, match.edition(source))
+        assertEquals(target, match.series(source))
+        assertEquals(dubEpisode, match.episode(source, ep, target))
+        val short = ep.copy(title = "Dragon Ball Daima Episode 2 Sub")
+        assertEquals(dubEpisode, match.episode(source.copy(episodes = listOf(short)), short, target))
+        val marked = source.copy(card = source.card.copy(title = "Dragon Ball Daima (Sub)"))
+        val inherited = ep.copy(title = "Dragon Ball Daima Episode 2")
+        assertEquals(dubEpisode, match.episode(marked.copy(episodes = listOf(inherited)), inherited, target))
+    }
+
+    @Test fun subtitleEligibilityRejectsUnknownMixedOrConflictingEditions() {
+        val ep = sourceEpisode.copy(title = "Dragon Ball Daima Episode 2 English Subbed", dubbed = false)
+        val source = legacy.copy(card = legacy.card.copy(title = "Dragon Ball Daima", dubbed = false), episodes = listOf(ep))
+        val match = AniWaveDubMatch({ emptyList() }, { null })
+        assertNull(match.edition(source.copy(episodes = emptyList())))
+        assertNull(match.edition(source.copy(episodes = listOf(ep.copy(title = "Dragon Ball Daima Episode 2")))))
+        assertNull(match.edition(source.copy(episodes = listOf(ep.copy(number = 3)))))
+        assertNull(match.edition(source.copy(episodes = listOf(ep.copy(title = "Other show Episode 2 English Subbed")))))
+        assertNull(match.edition(source.copy(episodes = listOf(ep.copy(title = "Dragon Ball Daima (Dub) Episode 2 English Subbed")))))
+        assertNull(match.edition(source.copy(card = source.card.copy(title = "Dragon Ball Daima (Spanish Sub)"))))
+        assertNull(match.edition(source.copy(card = source.card.copy(dubbed = true))))
+        assertNull(match.edition(source.copy(episodes = listOf(ep, sourceEpisode.copy(number = 3)))))
+        val special = ep.copy(title = "Dragon Ball Daima Episode 2.5 English Subbed")
+        assertNull(match.episode(source.copy(episodes = listOf(special)), special, target))
+        assertNull(match.episode(source, ep, target.copy(episodes = emptyList())))
+    }
+
+    @Test fun originalSubWatchPageRequiresBothPublishedParentLinksAndExplicitAudio() {
+        val match = AniWaveDubMatch({ emptyList() }, { null })
+        val url = "https://aniwave.si/psyren-episode-1-english-subbed/"
+        val parent = "https://aniwave.si/series/psyren/"
+        fun html(heading: String, crumb: String = "Psyren", allEpisodes: String = parent) = """
+            <article><div class="ts-breadcrumb"><span itemprop="itemListElement"><a href="$parent">$crumb</a></span></div>
+            <div class="megavid"><div class="mvelement"><div class="item meta"><div class="lm">
+            <h1 class="entry-title">$heading</h1></div></div><div class="naveps bignav">
+            <div class="nvs nvsc"><a href="$allEpisodes">All Episodes</a></div></div></div></div></article>
+        """.trimIndent()
+        val heading = "Psyren Episode 1 English Subbed"
+        assertEquals(AniWaveSavedEpisode(parent, 1, false), match.parentSeries(url, html(heading)))
+        assertNull(match.parentSeries(url, html(heading, crumb = "Psyren (Dub)")))
+        assertNull(match.parentSeries(url, html(heading, allEpisodes = parent.replace("psyren", "other"))))
+        assertNull(match.parentSeries(url, html("Psyren Episode 1")))
+        assertNull(match.parentSeries(url, html("Psyren Episode 1.5 English Subbed")))
     }
 }

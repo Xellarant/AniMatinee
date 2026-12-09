@@ -72,10 +72,10 @@ class AniWaveProviderTest {
 
     @Test
     fun animeDetailsExposePreviewsAndTheEpisodePageAsThePlaybackBookmark() = runBlocking {
-        val provider = AniWaveProvider { url ->
+        val provider = AniWaveProvider({ url ->
             assertEquals(titleUrl, url)
             titlePage("Anime")
-        }
+        }, { _, _ -> """{"data":{"Page":{"media":[]}}}""" })
         val detail = provider.load(titleUrl) as AnimeLoadResponse
         assertEquals(TvType.Anime, detail.type)
         assertEquals(poster, detail.posterUrl)
