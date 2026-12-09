@@ -107,6 +107,35 @@ class AniWaveSourcesTest {
         assertEquals(cxSeries, AniWaveProvider({ error("Offline") }, { _, _ -> search }).search(title).single().url)
     }
 
+    @Test fun legacyHomeOutageDoesNotHideTheWorkingDubShelf() = runBlocking {
+        val provider = AniWaveProvider { url ->
+            if (url.startsWith("https://aniwave.si/")) error("Offline")
+            """{"status":"success","items":[{$row}]}"""
+        }
+        val rows = provider.mainPage.map { provider.getMainPage(1, MainPageRequest(it.name, it.data, false)) }
+        assertEquals(listOf("$cxSeries#dub"), rows.flatMap { it.items }.flatMap { it.list }.map { it.url })
+    }
+
+    @Test fun preUpdateBareDubBookmarkRequiresItsPublisherLinkedSeriesAndNumber() = runBlocking {
+        val watchPage = """<article><div class="epheader"><h1 class="entry-title">$title (Dub) Episode 2 English Dubbed</h1>
+            <div class="entry-info"><a href="$legacySeries">$title (Dub)</a></div></div></article>"""
+        var watchFetches = 0
+        val provider = AniWaveProvider({ url ->
+            when (url) {
+                legacyEp -> { watchFetches++; watchPage }
+                legacySeries -> legacyDetail(withEpisode = true)
+                "https://aniwave.cx/api-proxy/info/170083?source=anilist" -> details
+                else -> error("Unexpected request")
+            }
+        }, { _, _ -> search }) { id, ep, dub, _, _ ->
+            assertEquals(170083, id); assertEquals(2, ep); assertTrue(dub); option(true)
+        }
+        val links = mutableListOf<ExtractorLink>()
+        assertTrue(provider.loadLinks(legacyEp, false, {}, { links += it }))
+        assertEquals(1, watchFetches)
+        assertEquals("https://media.test/true.m3u8", links.single().url)
+    }
+
     @Test fun matchingDubReachesCxWhileOldPlayerIsStillWaiting() = runBlocking {
         val legacyStarted = CompletableDeferred<Unit>()
         val releaseLegacy = CompletableDeferred<Unit>()

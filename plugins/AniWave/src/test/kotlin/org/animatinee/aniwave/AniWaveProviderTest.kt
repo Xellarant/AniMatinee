@@ -67,9 +67,7 @@ class AniWaveProviderTest {
         assertEquals("Movies", movies.name)
         assertEquals("Example Movie", movies.list.single().name)
         assertTrue(provider.getMainPage(1, request("English Dubbed")).items.flatMap { it.list }.isEmpty())
-        assertThrows(ErrorLoadingException::class.java) {
-            runBlocking { provider.getMainPage(1, request("Recently Updated")) }
-        }
+        assertTrue(provider.getMainPage(1, request("Recently Updated")).items.isEmpty())
     }
 
     @Test
