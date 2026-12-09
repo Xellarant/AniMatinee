@@ -28,7 +28,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-internal class AniWaveProvider(get: suspend (String) -> String = ::guestPage) : MainAPI() {
+// Keep the same client identity from the guest player request through MP4 startup and seeking.
+private const val GUEST_USER_AGENT = "AniMatinee-AniWave/1.0 (CloudStream)"
+
+internal class AniWaveProvider(get: suspend (String) -> String = ::aniWaveGuestPage) : MainAPI() {
     override var name = "AniWave"
     override var mainUrl = "https://aniwave.si"
     override var lang = "en"
@@ -110,6 +113,7 @@ internal class AniWaveProvider(get: suspend (String) -> String = ::guestPage) : 
         if (streams.isEmpty()) throw ErrorLoadingException("No supported guest player is available for this AniWave episode.")
         for (stream in streams) {
             callback(newExtractorLink(name, name, stream.url, ExtractorLinkType.VIDEO) {
+                headers = mapOf("User-Agent" to GUEST_USER_AGENT)
                 stream.height?.let { quality = it }
             })
         }
@@ -121,9 +125,10 @@ private val guestHttp by lazy {
     OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
 }
 
-private suspend fun guestPage(url: String): String = withContext(Dispatchers.IO) {
+internal suspend fun aniWaveGuestPage(url: String): String = withContext(Dispatchers.IO) {
     try {
-        guestHttp.newCall(Request.Builder().url(url).build()).execute().use { response ->
+        val request = Request.Builder().url(url).header("User-Agent", GUEST_USER_AGENT).build()
+        guestHttp.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw ErrorLoadingException("AniWave returned HTTP ${response.code}.")
             response.body.string()
         }
