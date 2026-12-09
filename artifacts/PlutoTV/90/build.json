@@ -1,0 +1,28 @@
+{
+  "fingerprint": "f89dcf1b84869fde587a070480463a22b422a7f6d89e4bb787a0164d07aa11d6",
+  "plugin": {
+    "apiVersion": 1,
+    "authors": [
+      "AniMatinee",
+      "Bnyro"
+    ],
+    "description": "Pluto TV on-demand films and series, with anime shelves first",
+    "fileHash": "sha256-d5f715ad6d7d0474ce8f4f3b48a134d80938dd8d41219960c037973b323b5edd",
+    "fileSize": 62095,
+    "internalName": "PlutoTV",
+    "language": "en",
+    "name": "PlutoTV",
+    "repositoryUrl": "https://github.com/Xellarant/AniMatinee",
+    "status": 3,
+    "tvTypes": [
+      "Anime",
+      "AnimeMovie",
+      "Movie",
+      "TvSeries"
+    ],
+    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/PlutoTV/90/PlutoTV.cs3",
+    "version": 90
+  },
+  "repository": "Xellarant/AniMatinee",
+  "source": "e7fd07d3ebae5501ea7b8e0f54af27acaefb54fc"
+}
