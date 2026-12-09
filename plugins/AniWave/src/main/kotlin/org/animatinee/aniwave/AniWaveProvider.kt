@@ -42,7 +42,15 @@ private const val CX_ORIGIN = "https://aniwave.cx"
 private val cxWatchPath = Regex("""/watch/(?:([a-z0-9]+(?:-[a-z0-9]+)*)-)?([1-9][0-9]*)/ep-([1-9][0-9]*)""")
 private val videoHeight = Regex("""(?i)\b(\d{3,4})p\b""")
 
-private data class CxWatch(val id: Int, val number: Int, val title: String, val dubOnly: Boolean)
+private enum class CxEdition(val key: String, val audioChoices: List<Boolean>) {
+    ALL("all", listOf(true, false)), DUB("dub", listOf(true)), SUB("sub", listOf(false));
+
+    companion object {
+        fun single(dubbed: Boolean) = if (dubbed) DUB else SUB
+    }
+}
+
+private data class CxWatch(val id: Int, val number: Int, val title: String, val edition: CxEdition)
 
 private fun cxWatch(value: String): CxWatch? {
     val url = value.toHttpUrlOrNull() ?: return null
@@ -51,17 +59,16 @@ private fun cxWatch(value: String): CxWatch? {
     val path = cxWatchPath.matchEntire(url.encodedPath) ?: return null
     val id = path.groupValues[2].toIntOrNull() ?: return null
     val number = path.groupValues[3].toIntOrNull() ?: return null
-    val edition = url.fragment?.substringBefore('|')
-    if (edition != null && edition != "dub" && edition != "all") return null
+    val key = url.fragment?.substringBefore('|') ?: CxEdition.ALL.key
+    val edition = CxEdition.entries.firstOrNull { it.key == key } ?: return null
     val title = url.fragment?.substringAfter('|', "").orEmpty().ifBlank { path.groupValues[1].replace('-', ' ') }
-    return CxWatch(id, number, title, edition == "dub")
+    return CxWatch(id, number, title, edition)
 }
 
-private fun cxEpisodeUrl(card: AniWaveCxCard, number: Int, dubOnly: Boolean): String {
+private fun cxEpisodeUrl(card: AniWaveCxCard, number: Int, edition: CxEdition): String {
     // The fragment is local bookmark data. The dated media URL is resolved at play time.
     val watch = card.url.substringBeforeLast("/ep-") + "/ep-$number"
-    val edition = if (dubOnly) "dub" else "all"
-    return checkNotNull(watch.toHttpUrlOrNull()).newBuilder().fragment("$edition|${card.title}").build().toString()
+    return checkNotNull(watch.toHttpUrlOrNull()).newBuilder().fragment("${edition.key}|${card.title}").build().toString()
 }
 
 private suspend fun <T> available(block: suspend () -> T): T? = try {
@@ -166,21 +173,24 @@ internal class AniWaveProvider(
     override suspend fun load(url: String): LoadResponse {
         cxWatch(url)?.let { watch ->
             val detail = cx.detail(url.substringBefore('#')) ?: throw ErrorLoadingException("This AniWave.cx title is unavailable.")
-            return cxDetail(detail, url, watch.dubOnly)
+            return cxDetail(detail, url, watch.edition)
         }
         val detail = catalog.detail(url) ?: throw ErrorLoadingException("This AniWave title is unavailable.")
         val item = detail.card
         val type = item.kind.tvType
         val matched = match.series(detail)
-        if (detail.episodes.isEmpty() && matched != null && matched.episodes.isNotEmpty()) {
-            return cxDetail(matched, url, dubOnly = true).also {
-                it.plot = listOfNotNull("AniWave.cx lists these episodes for the matching edition. English dub availability is checked when you play.", detail.plot ?: matched.plot).joinToString("\n\n")
+        val dubbed = match.edition(detail)
+        if (detail.episodes.isEmpty() && matched != null && matched.episodes.isNotEmpty() && dubbed != null) {
+            return cxDetail(matched, url, CxEdition.single(dubbed)).also {
+                val edition = if (dubbed) "English dub" else "Subbed playback"
+                it.plot = listOfNotNull("AniWave.cx lists these episodes for the matching edition. $edition availability is checked when you play.", detail.plot ?: matched.plot).joinToString("\n\n")
             }
         }
         fun bookmark(ep: AniWaveEpisode): String {
+            val edition = ep.dubbed?.let { CxEdition.single(it) } ?: return ep.url
             val sameEpisode = matched?.let { match.episode(detail, ep, it) } ?: return ep.url
-            val secondary = cxEpisodeUrl(matched.card, sameEpisode.number, dubOnly = true)
-            return ep.url.toHttpUrlOrNull()?.newBuilder()?.fragment("aniwave-dub=$secondary")?.build()?.toString() ?: ep.url
+            val secondary = cxEpisodeUrl(matched.card, sameEpisode.number, edition)
+            return ep.url.toHttpUrlOrNull()?.newBuilder()?.fragment("aniwave-${edition.key}=$secondary")?.build()?.toString() ?: ep.url
         }
         val response = if (type == TvType.AnimeMovie && detail.episodes.size <= 1) {
             newMovieLoadResponse(item.title, item.url, type, dataUrl = detail.episodes.singleOrNull()?.let(::bookmark).orEmpty())
@@ -213,17 +223,17 @@ internal class AniWaveProvider(
         return response
     }
 
-    private suspend fun cxDetail(detail: AniWaveCxDetail, url: String, dubOnly: Boolean): LoadResponse {
+    private suspend fun cxDetail(detail: AniWaveCxDetail, url: String, edition: CxEdition): LoadResponse {
         val item = detail.card
         val type = cxType(item.format)
         val response = if (type == TvType.AnimeMovie && detail.episodes.size <= 1) {
             val ep = detail.episodes.singleOrNull()
-            newMovieLoadResponse(item.title, url, type, dataUrl = ep?.let { cxEpisodeUrl(item, it.number, dubOnly) }.orEmpty())
+            newMovieLoadResponse(item.title, url, type, dataUrl = ep?.let { cxEpisodeUrl(item, it.number, edition) }.orEmpty())
         } else {
             newAnimeLoadResponse(item.title, url, type) {
                 // The metadata lists episode numbers. Only a playback response confirms the audio for an episode.
                 addEpisodes(DubStatus.None, detail.episodes.map { ep ->
-                    newEpisode(cxEpisodeUrl(item, ep.number, dubOnly), initializer = {
+                    newEpisode(cxEpisodeUrl(item, ep.number, edition), initializer = {
                         episode = ep.number
                         name = ep.title
                         posterUrl = ep.poster ?: item.poster
@@ -236,7 +246,7 @@ internal class AniWaveProvider(
         response.backgroundPosterUrl = detail.banner
         response.plot = when {
             detail.episodes.isEmpty() -> listOfNotNull("AniWave.cx lists no episodes for this title.", detail.plot).joinToString("\n\n")
-            dubOnly -> listOfNotNull("English dub availability is checked when you play an episode.", detail.plot).joinToString("\n\n")
+            edition == CxEdition.DUB -> listOfNotNull("English dub availability is checked when you play an episode.", detail.plot).joinToString("\n\n")
             else -> detail.plot
         }
         response.year = detail.year
@@ -254,51 +264,70 @@ internal class AniWaveProvider(
         if (isCasting) return false
         cxWatch(data)?.let { watch ->
             if (loadCxLinks(watch, subtitleCallback, callback)) return true
-            throw ErrorLoadingException(if (watch.dubOnly) "No English dub is available for this episode." else "No supported player is available for this episode.")
+            throw ErrorLoadingException(when (watch.edition) {
+                CxEdition.DUB -> "No English dub is available for this episode."
+                CxEdition.SUB -> "No subbed player is available for this episode."
+                CxEdition.ALL -> "No supported player is available for this episode."
+            })
         }
         val url = data.toHttpUrlOrNull() ?: return false
         if (!url.isHttps || url.host != "aniwave.si" || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty()) return false
         val fragment = url.fragment
-        val secondary = if (fragment?.startsWith("aniwave-dub=") == true) cxWatch(fragment.removePrefix("aniwave-dub="))?.takeIf { it.dubOnly } else null
+        val secondary = when (fragment?.substringBefore('=')) {
+            "aniwave-dub" -> cxWatch(fragment.substringAfter('='))?.takeIf { it.edition == CxEdition.DUB }
+            "aniwave-sub" -> cxWatch(fragment.substringAfter('='))?.takeIf { it.edition == CxEdition.SUB }
+            else -> null
+        }
         if (fragment != null && secondary == null) return false
         val original = url.newBuilder().fragment(null).build().toString()
-        // Bare watch URLs persisted by earlier releases can still recover their publisher-linked series.
-        val oldDub = secondary == null && url.encodedPath.contains("dub", ignoreCase = true)
-        val page = if (oldDub) available { get(original) } else null
+        // Old bookmarks contain the watch URL alone. Reuse its HTML for the mirrors and parent link.
+        val page = if (secondary == null) available { get(original) } else null
+        val parent = page?.let { match.parentSeries(original, it) }
+        val publishPrimaryWhenReady = secondary?.edition != CxEdition.DUB && parent?.dubbed != true
+        val callbackLock = Any()
+        val emitLink: (ExtractorLink) -> Unit = { link -> synchronized(callbackLock) { callback(link) } }
+        val emitCaption: (SubtitleFile) -> Unit = { track -> synchronized(callbackLock) { subtitleCallback(track) } }
         return coroutineScope {
             val legacyRequest = async {
-                if (oldDub && page == null) emptyList() else available { playback.resolve(original, page) }.orEmpty()
+                val streams = if (secondary == null && page == null) emptyList() else available { playback.resolve(original, page) }.orEmpty()
+                // Native playback may reject a URL after loadLinks. Publish the original source as soon as it resolves.
+                if (publishPrimaryWhenReady) emitLegacy(streams, emitLink)
+                streams
             }
-            val cxWatch = secondary ?: if (page != null) available { oldDubMatch(original, page) } else null
-            val hasCx = cxWatch != null && loadCxLinks(cxWatch, subtitleCallback, callback)
+            val cxWatch = secondary ?: parent?.let { available { oldMatch(original, it) } }
+            val hasCx = cxWatch != null && loadCxLinks(cxWatch, emitCaption, emitLink)
             val streams = legacyRequest.await()
-            for (stream in streams) {
-                val displayName = stream.server?.let { "$name · $it" } ?: name
-                callback(newExtractorLink(name, displayName, stream.url, ExtractorLinkType.VIDEO) {
-                    headers = mapOf("User-Agent" to GUEST_USER_AGENT)
-                    stream.height?.let { quality = it }
-                })
-            }
+            if (!publishPrimaryWhenReady) emitLegacy(streams, emitLink)
             if (streams.isEmpty() && !hasCx) throw ErrorLoadingException("No supported guest player is available for this AniWave episode.")
             true
         }
     }
 
-    private suspend fun oldDubMatch(url: String, page: String): CxWatch? {
-        val parent = match.parentSeries(url, page) ?: return null
+    private suspend fun emitLegacy(streams: List<AniWaveStream>, callback: (ExtractorLink) -> Unit) {
+        for (stream in streams) {
+            val displayName = stream.server?.let { "$name · $it" } ?: name
+            callback(newExtractorLink(name, displayName, stream.url, ExtractorLinkType.VIDEO) {
+                headers = mapOf("User-Agent" to GUEST_USER_AGENT)
+                stream.height?.let { quality = it }
+            })
+        }
+    }
+
+    private suspend fun oldMatch(url: String, parent: AniWaveSavedEpisode): CxWatch? {
         val detail = catalog.detail(parent.seriesUrl) ?: return null
         val ep = detail.episodes.singleOrNull {
-            it.dubbed == true && it.number == parent.number && it.url.trimEnd('/') == url.trimEnd('/')
+            it.dubbed == parent.dubbed && it.number == parent.number && it.url.trimEnd('/') == url.trimEnd('/')
         } ?: return null
         val matched = match.series(detail) ?: return null
         val sameEpisode = match.episode(detail, ep, matched) ?: return null
-        return CxWatch(matched.card.id, sameEpisode.number, matched.card.title, dubOnly = true)
+        return CxWatch(matched.card.id, sameEpisode.number, matched.card.title, CxEdition.single(parent.dubbed))
     }
 
     private suspend fun loadCxLinks(watch: CxWatch, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
         val options = coroutineScope {
-            val editions = if (watch.dubOnly) listOf(true) else listOf(true, false)
-            val requests = editions.map { dub -> async { dub to available { resolveCx(watch.id, watch.number, dub, watch.title, null) } } }
+            val requests = watch.edition.audioChoices.map { dub ->
+                async { dub to available { resolveCx(watch.id, watch.number, dub, watch.title, null) } }
+            }
             requests.map { it.await() }
         }
         val streams = mutableSetOf<String>()

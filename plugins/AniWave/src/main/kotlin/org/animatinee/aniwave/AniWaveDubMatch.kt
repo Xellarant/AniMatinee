@@ -8,19 +8,22 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import org.jsoup.Jsoup
 
-internal data class AniWaveSavedEpisode(val seriesUrl: String, val number: Int)
+internal data class AniWaveSavedEpisode(val seriesUrl: String, val number: Int, val dubbed: Boolean)
 
 internal class AniWaveDubMatch(
     private val search: suspend (String) -> List<AniWaveCxCard>,
     private val detail: suspend (String) -> AniWaveCxDetail?,
 ) {
-    private data class Identity(val url: String, val title: String, val year: Int?)
+    private data class Label(val title: String, val dubbed: Boolean?)
+    private data class EpisodeLabel(val series: Label, val number: Int)
+    private data class Identity(val url: String, val label: Label, val year: Int?)
     private data class Cached(val time: Long, val series: AniWaveCxDetail)
     private val matches = LinkedHashMap<Identity, Cached>(16, 0.75f, true)
 
     suspend fun series(legacy: AniWaveDetail): AniWaveCxDetail? {
-        val title = seriesTitle(legacy) ?: return null
-        val identity = Identity(legacy.card.url, title, legacy.year)
+        val label = seriesLabel(legacy) ?: return null
+        val title = label.title
+        val identity = Identity(legacy.card.url, label, legacy.year)
         synchronized(matches) {
             matches[identity]?.takeIf { System.nanoTime() - it.time < CACHE_NANOS }?.let { return it.series }
         }
@@ -50,14 +53,15 @@ internal class AniWaveDubMatch(
         sourceEpisode: AniWaveEpisode,
         matched: AniWaveCxDetail,
     ): AniWaveCxEpisode? {
-        val title = seriesTitle(legacy) ?: return null
+        val series = seriesLabel(legacy) ?: return null
+        val title = series.title
         if (!sameSeries(title, legacy.year, matched.card) || (matched.year ?: matched.card.year) != legacy.year) return null
         val number = sourceEpisode.number?.takeIf { it > 0 } ?: return null
-        if (sourceEpisode.dubbed != true || legacy.episodes.singleOrNull { it.number == number } != sourceEpisode) return null
-        val label = episodeTitle.matchEntire(sourceEpisode.title.orEmpty()) ?: return null
-        if (label.groupValues[2].toIntOrNull() != number ||
-            key(dubTitle(label.groupValues[1]) ?: label.groupValues[1]) != key(title)
-        ) return null
+        if (sourceEpisode.dubbed != series.dubbed || legacy.episodes.singleOrNull { it.number == number } != sourceEpisode) return null
+        val record = episodeLabel(sourceEpisode.title.orEmpty()) ?: return null
+        if (record.number != number || key(record.series.title) != key(title)) return null
+        val declared = record.series.dubbed ?: titleLabel(legacy.card.title)?.dubbed ?: return null
+        if (declared != series.dubbed) return null
         return matched.episodes.singleOrNull { it.number == number }?.takeUnless {
             specialEpisode.matches(it.title.orEmpty().trim())
         }
@@ -67,22 +71,39 @@ internal class AniWaveDubMatch(
     // in the episode header, excluding recommendation links and unverified URL slug guesses.
     fun parentSeries(watchUrl: String, html: String): AniWaveSavedEpisode? {
         if (!sourcePath(watchUrl, watchPath)) return null
-        val header = Jsoup.parse(html, watchUrl).select("article .epheader").singleOrNull() ?: return null
+        val header = Jsoup.parse(html, watchUrl).select("article .epheader, article .megavid .mvelement").singleOrNull() ?: return null
         val heading = header.selectFirst("h1.entry-title")?.text() ?: return null
-        val label = episodeTitle.matchEntire(heading) ?: return null
-        val number = label.groupValues[2].toIntOrNull() ?: return null
-        val title = dubTitle(label.groupValues[1]) ?: return null
-        val parent = header.select(".entry-info a[href]").filter { link ->
-            dubTitle(link.text())?.let(::key) == key(title) && sourcePath(link.absUrl("href"), seriesPath)
-        }.map { it.absUrl("href") }.distinct().singleOrNull() ?: return null
-        return AniWaveSavedEpisode(parent, number)
+        val record = episodeLabel(heading) ?: return null
+        val links = if (header.hasClass("epheader")) header.select(".entry-info a[href]") else {
+            header.closest("article")?.select(".ts-breadcrumb [itemprop=itemListElement] a[href]") ?: return null
+        }
+        val parent = links.mapNotNull { link ->
+            val label = titleLabel(link.text()) ?: return@mapNotNull null
+            val url = link.absUrl("href")
+            if (key(label.title) == key(record.series.title) && sourcePath(url, seriesPath)) url to label else null
+        }.distinct().singleOrNull() ?: return null
+        if (header.hasClass("mvelement")) {
+            val allEpisodes = header.select(".naveps .nvsc a[href]").map { it.absUrl("href") }.distinct().singleOrNull()
+            if (allEpisodes != parent.first) return null
+        }
+        val dubbed = record.series.dubbed ?: parent.second.dubbed ?: return null
+        if (parent.second.dubbed != null && parent.second.dubbed != dubbed) return null
+        return AniWaveSavedEpisode(parent.first, record.number, dubbed)
     }
 
-    private fun seriesTitle(legacy: AniWaveDetail): String? {
-        if (legacy.card.kind != AniWaveKind.ANIME || legacy.card.dubbed == false || legacy.year == null ||
-            !sourcePath(legacy.card.url, seriesPath)
-        ) return null
-        return dubTitle(legacy.card.title)?.takeIf { key(it).isNotEmpty() }
+    fun edition(legacy: AniWaveDetail): Boolean? = seriesLabel(legacy)?.dubbed
+
+    private fun seriesLabel(legacy: AniWaveDetail): Label? {
+        if (legacy.card.kind != AniWaveKind.ANIME || legacy.year == null || !sourcePath(legacy.card.url, seriesPath)) return null
+        val label = titleLabel(legacy.card.title) ?: return null
+        // An unmarked series title needs an explicit, numbered episode edition.
+        val dubbed = label.dubbed ?: legacy.episodes.firstNotNullOfOrNull { ep ->
+            val record = episodeLabel(ep.title.orEmpty()) ?: return@firstNotNullOfOrNull null
+            record.series.dubbed?.takeIf { it == ep.dubbed && record.number == ep.number && key(record.series.title) == key(label.title) }
+        } ?: return null
+        if (legacy.card.dubbed != null && legacy.card.dubbed != dubbed) return null
+        if (legacy.episodes.any { it.dubbed != null && it.dubbed != dubbed }) return null
+        return label.copy(dubbed = dubbed)
     }
 
     private fun sameSeries(title: String, year: Int?, card: AniWaveCxCard): Boolean {
@@ -99,8 +120,22 @@ internal class AniWaveDubMatch(
         return card.aliases.any { key(it) == wanted }
     }
 
-    private fun dubTitle(value: String): String? =
-        dubSuffix.find(value.trim())?.let { value.trim().substring(0, it.range.first).trim().takeIf(String::isNotBlank) }
+    private fun titleLabel(value: String): Label? {
+        val text = value.trim()
+        val suffix = editionSuffix.find(text)
+        val title = suffix?.let { text.substring(0, it.range.first).trim() } ?: text
+        if (key(title).isBlank() || audioEdition.containsMatchIn(title)) return null
+        return Label(title, suffix?.let { it.value.contains("dub", ignoreCase = true) })
+    }
+
+    private fun episodeLabel(value: String): EpisodeLabel? {
+        val match = episodeTitle.matchEntire(value.trim()) ?: return null
+        val series = titleLabel(match.groupValues[1]) ?: return null
+        val number = match.groupValues[2].toIntOrNull() ?: return null
+        val suffix = match.groups[3]?.value?.contains("dub", ignoreCase = true)
+        if (suffix != null && series.dubbed != null && suffix != series.dubbed) return null
+        return EpisodeLabel(series.copy(dubbed = suffix ?: series.dubbed), number)
+    }
 
     private fun key(value: String): String = nonWord.replace(
         Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(Locale.ROOT), " ",
@@ -116,8 +151,8 @@ internal class AniWaveDubMatch(
 
     private companion object {
         const val CACHE_NANOS = 5 * 60 * 1_000_000_000L
-        val dubSuffix = Regex("""\s*\((?:english\s+)?dub(?:bed)?\)$""", RegexOption.IGNORE_CASE)
-        val episodeTitle = Regex("""(.+?)\s+Episode\s+([1-9][0-9]*)(?:\s+English\s+Dubbed)?""", RegexOption.IGNORE_CASE)
+        val editionSuffix = Regex("""(?:\s*\((?:english\s+)?(?:dub(?:bed)?|sub(?:bed)?)\)|\s+english\s+(?:dubbed|subbed))$""", RegexOption.IGNORE_CASE)
+        val episodeTitle = Regex("""(.+?)\s+Episode\s+([1-9][0-9]*)(?:\s+((?:english\s+)?(?:dub(?:bed)?|sub(?:bed)?)))?""", RegexOption.IGNORE_CASE)
         val specialEpisode = Regex("""(?:special|recap|ova|ona|bonus episode)(?:\s+(?:episode\s+)?[0-9]+)?""", RegexOption.IGNORE_CASE)
         val audioEdition = Regex("""\([^()]*\b(?:dub(?:bed)?|sub(?:bed)?)\)|\s(?:dubbed|subbed)$""", RegexOption.IGNORE_CASE)
         val nonWord = Regex("""[^\p{L}\p{N}]+""")
