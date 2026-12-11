@@ -50,6 +50,8 @@ class AniWaveProviderTest {
         val provider = AniWaveProvider { url ->
             when (url) {
                 "https://aniwave.si/series/?status=&type=movie&order=update" -> movie
+                "https://aniwave.si/series/?genre%5B%5D=ecchi&status=&type=&order=update" -> movie.replace("Example Movie", "Ecchi Title")
+                "https://aniwave.si/series/?genre%5B%5D=erotica&status=&type=&order=update" -> movie.replace("Example Movie", "Erotica Title")
                 "https://aniwave.cx/api/home-widget?tab=updated-dub&page=1" -> """{"status":"success","items":[]}"""
                 "https://aniwave.si/series/?status=&type=&order=update" -> noMatches
                 else -> error("Unexpected category URL")
@@ -66,6 +68,11 @@ class AniWaveProviderTest {
         val movies = provider.getMainPage(1, request("Movies")).items.single()
         assertEquals("Movies", movies.name)
         assertEquals("Example Movie", movies.list.single().name)
+        for (genre in listOf("Ecchi", "Erotica")) {
+            val row = provider.getMainPage(1, request(genre)).items.single()
+            assertEquals(genre, row.name)
+            assertEquals("$genre Title", row.list.single().name)
+        }
         assertTrue(provider.getMainPage(1, request("English Dubbed")).items.flatMap { it.list }.isEmpty())
         assertTrue(provider.getMainPage(1, request("Recently Updated")).items.isEmpty())
     }
