@@ -15,8 +15,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.jsoup.Jsoup
 
-internal enum class AniWaveCxShelf(val label: String, val tab: String) {
+internal enum class AniWaveCxShelf(val label: String, val tab: String? = null) {
     DUBBED("English Dubbed", "updated-dub"),
+    CLASSICS("Anime Classics"),
+    TRENDING("Trending on AniWave.cx", "trending"),
+    UPDATED_SUB("Recently Subbed on AniWave.cx", "updated-sub");
+
+    val data: String get() = if (this == DUBBED) name else "CX_$name"
 }
 
 internal data class AniWaveCxCard(
@@ -57,36 +62,61 @@ internal class AniWaveCxCatalog(
     private val origin = URI(baseUrl.trimEnd('/'))
     private val mapper = ObjectMapper()
 
+    // These cards stay browsable when the site's rotating widgets change or autocomplete is busy.
+    // Episode metadata, audio options and playback still resolve live through each catalog ID.
+    val classics = listOf(
+        classic(1535, "Death Note", 2006, "/i/9/97/97b726328918cae635c20646ea6c45aa.jpg"),
+        classic(20665, "Your Lie in April", 2014, "/i/0/04/042102d7490ac6d56a7fcb71c6f8edc1.jpg", "Shigatsu wa Kimi no Uso", "kimiuso", "四月は君の嘘"),
+        classic(1, "Cowboy Bebop", 1998, "/i/c/c4/c4115efbec791c64b6f262875f40a6c5.png", "カウボーイビバップ"),
+        classic(16918, "Silver Spoon", 2013, "/i/f/f2/f2ce20208dec97b17888f0aac71a278c.png", "Gin no Saji", "銀の匙"),
+        classic(19363, "Silver Spoon Season 2", 2014, "/i/0/07/0722f01ff7557eda674088af2aa92cc9.png", "Gin no Saji 2", "銀の匙 2"),
+        classic(19, "Monster", 2004, "/i/c/c7/c7d07c6726fb3e80a0d22543f22092f1.jpg"),
+    )
+
+    private fun classic(id: Int, title: String, year: Int, poster: String, vararg aliases: String) =
+        AniWaveCxCard(id, title, watchUrl(id, title), origin.resolve(poster).toString(), "TV", year, listOf(title, *aliases))
+
     private class ShelfPages {
         val lock = Mutex()
         var started = 0L
         val pages = mutableListOf<List<AniWaveCxCard>>()
         val ids = mutableSetOf<Int>()
+        var nextSourcePage = 1
         var ended = false
     }
 
-    private val state = ShelfPages()
+    private val states = AniWaveCxShelf.entries.filter { it.tab != null }.associateWith { ShelfPages() }
 
     suspend fun home(page: Int, shelf: AniWaveCxShelf): AniWaveCxPage {
         if (page < 1) return AniWaveCxPage(emptyList(), false)
+        val tab = shelf.tab ?: return AniWaveCxPage(if (page == 1) classics else emptyList(), false)
+        val state = states.getValue(shelf)
         return state.lock.withLock {
             val now = System.nanoTime()
-            if (state.pages.isEmpty() || now - state.started >= TimeUnit.MINUTES.toNanos(5)) {
+            if (state.nextSourcePage == 1 || now - state.started >= TimeUnit.MINUTES.toNanos(5)) {
                 state.started = now
                 state.pages.clear()
                 state.ids.clear()
+                state.nextSourcePage = 1
                 state.ended = false
             }
             // The widget wraps to its first page after the last. It supplies no next-page flag.
             while (!state.ended && state.pages.size < page) {
-                val next = state.pages.size + 1
-                val root = mapper.readTree(get("$origin/api/home-widget?tab=${shelf.tab}&page=$next"))
+                val root = mapper.readTree(get("$origin/api/home-widget?tab=$tab&page=${state.nextSourcePage}"))
                 val items = root?.get("items")
                 if (root?.text("status") != "success" || items?.isArray != true) {
                     throw IOException("AniWave returned an unreadable category.")
                 }
-                val cards = items.mapNotNull(::card).filter { state.ids.add(it.id) }
-                if (cards.isEmpty()) state.ended = true else state.pages.add(cards)
+                val unseen = items.filter { it.positiveInt("id")?.let(state.ids::add) == true }
+                state.nextSourcePage++
+                if (unseen.isEmpty()) {
+                    state.ended = true
+                } else {
+                    val cards = unseen.filterNot {
+                        it.text("status") == "NOT_YET_RELEASED" || it.path("nextAiringEpisode").positiveInt("episode") == 1
+                    }.mapNotNull(::card)
+                    if (cards.isNotEmpty()) state.pages.add(cards)
+                }
             }
             AniWaveCxPage(state.pages.getOrNull(page - 1).orEmpty(), page < state.pages.size || !state.ended)
         }
@@ -141,14 +171,18 @@ internal class AniWaveCxCatalog(
         val names = row.path("title")
         val titles = listOfNotNull(names.text("english"), names.text("romaji"), names.text("native"))
         val title = titles.firstOrNull() ?: return null
-        val slug = SLUG_BREAK.replace(title.lowercase(Locale.ROOT), "-").trim('-')
-        val segment = if (slug.isEmpty()) id.toString() else "$slug-$id"
         val cover = row.path("coverImage")
         return AniWaveCxCard(
-            id, title, "$origin/watch/$segment/ep-1", row.image("poster") ?: cover.image("extraLarge") ?: cover.image("large"),
+            id, title, watchUrl(id, title), row.image("poster") ?: cover.image("extraLarge") ?: cover.image("large"),
             row.text("format")?.uppercase(Locale.ROOT) ?: "UNKNOWN", row.positiveInt("year") ?: row.path("startDate").positiveInt("year"),
             (titles + row.strings("synonyms")).distinct(),
         )
+    }
+
+    private fun watchUrl(id: Int, title: String): String {
+        val slug = SLUG_BREAK.replace(title.lowercase(Locale.ROOT), "-").trim('-')
+        val segment = if (slug.isEmpty()) id.toString() else "$slug-$id"
+        return "$origin/watch/$segment/ep-1"
     }
 
     private fun JsonNode.text(field: String) = get(field)?.takeIf { it.isTextual }?.textValue()?.trim()?.ifEmpty { null }

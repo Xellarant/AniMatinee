@@ -95,7 +95,9 @@ internal class AniWaveProvider(
         for (shelf in AniWaveShelf.entries) {
             if (shelf == AniWaveShelf.DUBBED) continue
             add(MainPageData(name = shelf.label, data = shelf.data))
-            if (shelf == AniWaveShelf.LATEST) add(MainPageData(name = AniWaveCxShelf.DUBBED.label, data = AniWaveShelf.DUBBED.data))
+            if (shelf == AniWaveShelf.LATEST) {
+                for (cxShelf in AniWaveCxShelf.entries) add(MainPageData(name = cxShelf.label, data = cxShelf.data))
+            }
         }
     }
     override val hasDownloadSupport = false
@@ -136,11 +138,12 @@ internal class AniWaveProvider(
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        if (request.data == AniWaveShelf.DUBBED.data) {
-            val result = available { cx.home(page, AniWaveCxShelf.DUBBED) }
+        val cxShelf = AniWaveCxShelf.entries.firstOrNull { it.data == request.data }
+        if (cxShelf != null) {
+            val result = available { cx.home(page, cxShelf) }
                 ?: return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
             if (result.cards.isEmpty()) return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
-            return newHomePageResponse(request, result.cards.map { cxCard(it, dubOnly = true) }, hasNext = result.hasNext)
+            return newHomePageResponse(request, result.cards.map { cxCard(it, dubOnly = cxShelf == AniWaveCxShelf.DUBBED) }, hasNext = result.hasNext)
         }
         val shelf = AniWaveShelf.entries.firstOrNull { it.data == request.data }
             ?: throw ErrorLoadingException("This AniWave category is unavailable.")
@@ -159,9 +162,10 @@ internal class AniWaveProvider(
             val cxRequest = async { available { cx.search(term) } }
             val legacy = legacyRequest.await()
             val newer = cxRequest.await()
-            if (legacy == null && newer == null) throw ErrorLoadingException("Unable to search either AniWave catalog.")
+            val classics = cx.classics.filter { card -> card.aliases.any { it.contains(term, ignoreCase = true) } }
+            if (legacy == null && newer == null && classics.isEmpty()) throw ErrorLoadingException("Unable to search either AniWave catalog.")
             val original = legacy.orEmpty()
-            val additional = newer.orEmpty()
+            val additional = (newer.orEmpty() + classics).distinctBy { it.id }
             val legacyNames = original.map { it.title.trim().lowercase() }.toSet()
             buildList<SearchResponse> {
                 for (i in 0 until maxOf(original.size, additional.size)) {

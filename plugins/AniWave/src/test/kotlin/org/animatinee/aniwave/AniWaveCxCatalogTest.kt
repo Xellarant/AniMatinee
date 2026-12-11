@@ -18,6 +18,9 @@ class AniWaveCxCatalogTest {
 
     private fun row(id: Int) = """{"id":$id,"title":{"english":"Title $id"},"format":"TV"}"""
 
+    private fun widget(tab: String, page: Int, vararg rows: String) =
+        """{"status":"success","tab":"$tab","page":$page,"items":[${rows.joinToString(",")}]}"""
+
     @Test fun nativeSearchUsesGraphqlVariablesAndCanonicalWatchLinks() = runBlocking {
         var requestCount = 0
         val catalog = AniWaveCxCatalog(base, getNever) { url, body ->
@@ -62,6 +65,73 @@ class AniWaveCxCatalogTest {
         assertEquals(listOf(21, 20), catalog.home(1, AniWaveCxShelf.DUBBED).cards.map { it.id })
         assertEquals((1..3).map { "$base/api/home-widget?tab=updated-dub&page=$it" }, requests)
         assertTrue(catalog.home(0, AniWaveCxShelf.DUBBED).cards.isEmpty())
+    }
+
+    @Test fun interleavedShelvesKeepSeparatePagesTitlesAndEndMarkers() = runBlocking {
+        val requests = mutableListOf<String>()
+        val catalog = AniWaveCxCatalog(base, { url ->
+            val query = url.substringAfter('?')
+            requests += query
+            when (query) {
+                "tab=trending&page=1" -> widget("trending", 1, row(21), row(20))
+                "tab=updated-sub&page=1" -> widget("updated-sub", 1, row(21), row(30))
+                "tab=updated-dub&page=1" -> widget("updated-dub", 1, row(21), row(40))
+                "tab=updated-sub&page=2" -> widget("updated-sub", 2, row(21), row(30))
+                "tab=trending&page=2" -> widget("trending", 2, row(20), row(50))
+                else -> error("Unexpected widget query: $query")
+            }
+        }, postNever)
+        assertEquals(listOf(21, 20), catalog.home(1, AniWaveCxShelf.TRENDING).cards.map { it.id })
+        assertEquals(listOf(21, 30), catalog.home(1, AniWaveCxShelf.UPDATED_SUB).cards.map { it.id })
+        assertEquals(listOf(21, 40), catalog.home(1, AniWaveCxShelf.DUBBED).cards.map { it.id })
+        assertTrue(catalog.home(2, AniWaveCxShelf.UPDATED_SUB).cards.isEmpty())
+        assertFalse(catalog.home(1, AniWaveCxShelf.UPDATED_SUB).hasNext)
+        assertTrue(catalog.home(1, AniWaveCxShelf.DUBBED).hasNext)
+        assertEquals(listOf(50), catalog.home(2, AniWaveCxShelf.TRENDING).cards.map { it.id })
+        assertEquals(listOf("tab=trending&page=1", "tab=updated-sub&page=1", "tab=updated-dub&page=1",
+            "tab=updated-sub&page=2", "tab=trending&page=2"), requests)
+    }
+
+    @Test fun upcomingPagesAreSkippedAndFailedRawPageCanRetryWithoutRestartingTheShelf() = runBlocking {
+        val upcoming = """{"id":91,"title":{"english":"Announced"},"format":"TV","status":"NOT_YET_RELEASED"}"""
+        val premiere = """{"id":92,"title":{"english":"Premiere"},"format":"TV","nextAiringEpisode":{"episode":1}}"""
+        val requests = mutableListOf<Int>()
+        val catalog = AniWaveCxCatalog(base, { url ->
+            val page = url.substringAfter("$base/api/home-widget?tab=trending&page=").toInt()
+            requests += page
+            when (page) {
+                1 -> widget("trending", 1, row(21))
+                2 -> widget("trending", 2, upcoming, premiere)
+                3 -> {
+                    if (requests.count { it == 3 } == 1) throw IOException("Temporary outage")
+                    widget("trending", 3, row(30), row(21))
+                }
+                4 -> widget("trending", 4, row(21))
+                else -> error("Fetched past the wraparound")
+            }
+        }, postNever)
+        assertEquals(listOf(21), catalog.home(1, AniWaveCxShelf.TRENDING).cards.map { it.id })
+        assertThrows(IOException::class.java) { runBlocking { catalog.home(2, AniWaveCxShelf.TRENDING) } }
+        assertTrue(catalog.home(1, AniWaveCxShelf.TRENDING).hasNext)
+        assertEquals(listOf(30), catalog.home(2, AniWaveCxShelf.TRENDING).cards.map { it.id })
+        assertTrue(catalog.home(3, AniWaveCxShelf.TRENDING).cards.isEmpty())
+        assertFalse(catalog.home(2, AniWaveCxShelf.TRENDING).hasNext)
+        assertEquals(listOf(1, 2, 3, 3, 4), requests)
+    }
+
+    @Test fun aWidgetRepeatingOnlyUnreleasedIdsEndsWithoutRequestingAnotherPage() = runBlocking {
+        val requests = mutableListOf<Int>()
+        val future = """{"id":91,"title":{"english":"Announced"},"format":"TV","status":"NOT_YET_RELEASED"}"""
+        val catalog = AniWaveCxCatalog(base, { url ->
+            val page = url.substringAfter("$base/api/home-widget?tab=trending&page=").toInt()
+            requests += page
+            check(page <= 2) { "Repeated an already-seen source page" }
+            widget("trending", page, future)
+        }, postNever)
+        val result = catalog.home(1, AniWaveCxShelf.TRENDING)
+        assertTrue(result.cards.isEmpty())
+        assertFalse(result.hasNext)
+        assertEquals(listOf(1, 2), requests)
     }
 
     @Test fun detailUsesRealAiredRecordsAndIgnoresSummaryCounts() = runBlocking {
