@@ -107,13 +107,39 @@ class AniWaveSourcesTest {
         assertEquals(cxSeries, AniWaveProvider({ error("Offline") }, { _, _ -> search }).search(title).single().url)
     }
 
-    @Test fun legacyHomeOutageDoesNotHideTheWorkingDubShelf() = runBlocking {
+    @Test fun legacyHomeOutageKeepsEachCxShelfAndItsAudioChoices() = runBlocking {
         val provider = AniWaveProvider { url ->
             if (url.startsWith("https://aniwave.si/")) error("Offline")
             """{"status":"success","items":[{$row}]}"""
         }
-        val rows = provider.mainPage.map { provider.getMainPage(1, MainPageRequest(it.name, it.data, false)) }
-        assertEquals(listOf("$cxSeries#dub"), rows.flatMap { it.items }.flatMap { it.list }.map { it.url })
+        val rows = provider.mainPage.flatMap { provider.getMainPage(1, MainPageRequest(it.name, it.data, false)).items }
+            .associate { row -> row.name to row.list.map { it.url } }
+        assertEquals(setOf("English Dubbed", "Anime Classics", "Trending on AniWave.cx", "Recently Subbed on AniWave.cx"), rows.keys)
+        assertEquals(listOf("$cxSeries#dub"), rows["English Dubbed"])
+        assertEquals(listOf(cxSeries), rows["Trending on AniWave.cx"])
+        assertEquals(listOf(cxSeries), rows["Recently Subbed on AniWave.cx"])
+    }
+
+    @Test fun classicsCanBeBrowsedWithoutNetworkAndFoundByAliasDuringSearchOutages() = runBlocking<Unit> {
+        val provider = AniWaveProvider({ error("Offline") }, { _, _ -> error("Rate limited") })
+        val shelf = provider.mainPage.single { it.name == "Anime Classics" }
+        val request = MainPageRequest(shelf.name, shelf.data, false)
+        val first = provider.getMainPage(1, request)
+        assertFalse(first.hasNext)
+        val cards = first.items.single().list
+        assertEquals(cards.size, cards.distinctBy { it.url }.size)
+        assertTrue(cards.all { it.posterUrl?.startsWith("https://aniwave.cx/") == true })
+        assertTrue(provider.getMainPage(2, request).items.isEmpty())
+        assertEquals(cards.single { it.name == "Your Lie in April" }.url, provider.search("kimiuso").single().url)
+        assertEquals(listOf("Silver Spoon", "Silver Spoon Season 2"), provider.search("gin no saji").map { it.name })
+        assertThrows(ErrorLoadingException::class.java) { runBlocking { provider.search("no such classic") } }
+    }
+
+    @Test fun aClassicAlsoFoundByLiveSearchUsesTheLiveCardOnce() = runBlocking {
+        val live = """{"data":{"Page":{"media":[{"id":1535,"title":{"english":"Death Note"},"format":"TV",
+          "coverImage":{"large":"https://img.test/current.jpg"}}]}}}"""
+        val provider = AniWaveProvider({ error("Offline") }, { _, _ -> live })
+        assertEquals("https://img.test/current.jpg", provider.search("Death Note").single().posterUrl)
     }
 
     @Test fun preUpdateBareDubBookmarkRequiresItsPublisherLinkedSeriesAndNumber() = runBlocking {
