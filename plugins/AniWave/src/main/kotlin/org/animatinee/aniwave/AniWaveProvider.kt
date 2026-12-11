@@ -26,15 +26,14 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.jsoup.Jsoup
 
 // Keep the same client identity from the guest player request through MP4 startup and seeking.
 private const val GUEST_USER_AGENT = "AniMatinee-AniWave/1.0 (CloudStream)"
@@ -189,9 +188,7 @@ internal class AniWaveProvider(
                 it.plot = listOfNotNull("AniWave.cx lists these episodes for the matching edition. $edition availability is checked when you play.", detail.plot ?: matched.plot).joinToString("\n\n")
             }
         }
-        val alignedEpisodes = if (matched == null) emptyMap() else detail.episodes.mapNotNull { ep ->
-            match.episode(detail, ep, matched)?.let { ep.url to it }
-        }.toMap()
+        val alignedEpisodes = matched?.let { match.alignedEpisodes(detail, it) }.orEmpty()
         val extraDubs = if (dubbed == true && matched != null) {
             dubGaps.additions(detail, matched, alignedEpisodes.mapValues { it.value.number })
         } else emptyList()
@@ -295,9 +292,9 @@ internal class AniWaveProvider(
         }
         if (fragment != null && secondary == null) return false
         val original = url.newBuilder().fragment(null).build().toString()
-        // Old bookmarks contain the watch URL alone. Reuse its HTML for the mirrors and parent link.
-        val page = if (secondary == null) available { get(original) } else null
-        val parent = page?.let { match.parentSeries(original, it) }
+        // Old bookmarks contain the watch URL alone. Parse it once for the mirrors and parent link.
+        val page = if (secondary == null) available { Jsoup.parse(get(original), original) } else null
+        val parent = page?.let(match::parentSeries)
         val publishPrimaryWhenReady = secondary?.edition != CxEdition.DUB && parent?.dubbed != true
         val callbackLock = Any()
         val emitLink: (ExtractorLink) -> Unit = { link -> synchronized(callbackLock) { callback(link) } }
@@ -382,14 +379,12 @@ private suspend fun aniWaveGuestJson(url: String, body: String): String = guestT
 
 internal suspend fun aniWaveGuestPage(url: String): String = guestText(Request.Builder().url(url))
 
-private suspend fun guestText(builder: Request.Builder): String = withContext(Dispatchers.IO) {
-    try {
-        val request = builder.header("User-Agent", GUEST_USER_AGENT).build()
-        guestHttp.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw ErrorLoadingException("AniWave returned HTTP ${response.code}.")
-            response.body.string()
-        }
-    } catch (_: IOException) {
-        throw ErrorLoadingException("Unable to reach the AniWave catalog or player.")
+private suspend fun guestText(builder: Request.Builder): String = try {
+    val request = builder.header("User-Agent", GUEST_USER_AGENT).build()
+    guestHttp.newCall(request).readGuestBody { response ->
+        if (!response.isSuccessful) throw ErrorLoadingException("AniWave returned HTTP ${response.code}.")
+        response.body.string()
     }
+} catch (_: IOException) {
+    throw ErrorLoadingException("Unable to reach the AniWave catalog or player.")
 }

@@ -6,7 +6,7 @@ import java.net.URISyntaxException
 import java.text.Normalizer
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
-import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 
 internal data class AniWaveSavedEpisode(val seriesUrl: String, val number: Int, val dubbed: Boolean)
 
@@ -16,6 +16,7 @@ internal class AniWaveDubMatch(
 ) {
     private data class Label(val title: String, val dubbed: Boolean?)
     private data class EpisodeLabel(val series: Label, val number: Int)
+    private data class EpisodeIdentity(val titleKey: String, val dubbed: Boolean, val titleEdition: Boolean?)
     private data class Identity(val url: String, val label: Label, val year: Int?)
     private data class Cached(val time: Long, val series: AniWaveCxDetail)
     private val matches = LinkedHashMap<Identity, Cached>(16, 0.75f, true)
@@ -72,25 +73,50 @@ internal class AniWaveDubMatch(
         sourceEpisode: AniWaveEpisode,
         matched: AniWaveCxDetail,
     ): AniWaveCxEpisode? {
-        val series = seriesLabel(legacy) ?: return null
-        val title = series.title
-        if (!sameSeries(title, legacy.year, matched.card) || (matched.year ?: matched.card.year) != legacy.year) return null
-        val number = sourceEpisode.number?.takeIf { it > 0 } ?: return null
-        if (sourceEpisode.dubbed != series.dubbed || legacy.episodes.singleOrNull { it.number == number } != sourceEpisode) return null
-        val record = episodeLabel(sourceEpisode.title.orEmpty()) ?: return null
-        if (record.number != number || key(record.series.title) != key(title)) return null
-        val declared = record.series.dubbed ?: titleLabel(legacy.card.title)?.dubbed ?: return null
-        if (declared != series.dubbed) return null
-        return matched.episodes.singleOrNull { it.number == number }?.takeUnless {
-            specialEpisode.matches(it.title.orEmpty().trim())
+        val identity = episodeIdentity(legacy, matched) ?: return null
+        val number = sourceEpisode.number ?: return null
+        if (legacy.episodes.singleOrNull { it.number == number } != sourceEpisode) return null
+        val alternative = matched.episodes.singleOrNull { it.number == number } ?: return null
+        return alternative.takeIf { identity.matches(sourceEpisode, it) }
+    }
+
+    fun alignedEpisodes(
+        legacy: AniWaveDetail,
+        matched: AniWaveCxDetail,
+    ): Map<String, AniWaveCxEpisode> {
+        val identity = episodeIdentity(legacy, matched) ?: return emptyMap()
+        // Ambiguous episode numbers on either site cannot supply a fallback or its thumbnail.
+        val originalCounts = legacy.episodes.groupingBy { it.number }.eachCount()
+        val alternatives = matched.episodes.groupBy { it.number }
+        return buildMap {
+            for (episode in legacy.episodes) {
+                val number = episode.number ?: continue
+                if (originalCounts[number] != 1) continue
+                val alternative = alternatives[number]?.singleOrNull() ?: continue
+                if (identity.matches(episode, alternative)) put(episode.url, alternative)
+            }
         }
+    }
+
+    private fun episodeIdentity(legacy: AniWaveDetail, matched: AniWaveCxDetail): EpisodeIdentity? {
+        val series = seriesLabel(legacy) ?: return null
+        val dubbed = series.dubbed ?: return null
+        if (!sameSeries(series.title, legacy.year, matched.card) || (matched.year ?: matched.card.year) != legacy.year) return null
+        return EpisodeIdentity(key(series.title), dubbed, titleLabel(legacy.card.title)?.dubbed)
+    }
+
+    private fun EpisodeIdentity.matches(source: AniWaveEpisode, alternative: AniWaveCxEpisode): Boolean {
+        if (source.dubbed != dubbed || alternative.number <= 0) return false
+        val record = episodeLabel(source.title.orEmpty()) ?: return false
+        return record.number == alternative.number && key(record.series.title) == titleKey &&
+            (record.series.dubbed ?: titleEdition) == dubbed && !specialEpisode.matches(alternative.title.orEmpty().trim())
     }
 
     // A pre-update episode bookmark contains only the watch URL. Use its named series link
     // in the episode header, excluding recommendation links and unverified URL slug guesses.
-    fun parentSeries(watchUrl: String, html: String): AniWaveSavedEpisode? {
-        if (!sourcePath(watchUrl, watchPath)) return null
-        val header = Jsoup.parse(html, watchUrl).select("article .epheader, article .megavid .mvelement").singleOrNull() ?: return null
+    fun parentSeries(page: Document): AniWaveSavedEpisode? {
+        if (!sourcePath(page.location(), watchPath)) return null
+        val header = page.select("article .epheader, article .megavid .mvelement").singleOrNull() ?: return null
         val heading = header.selectFirst("h1.entry-title")?.text() ?: return null
         val record = episodeLabel(heading) ?: return null
         val links = if (header.hasClass("epheader")) header.select(".entry-info a[href]") else {

@@ -5,6 +5,9 @@ import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URLEncoder
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.jsoup.Jsoup
@@ -75,7 +78,14 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
     private val base = baseUrl.trimEnd('/')
     private val origin = URI(base)
     private val genrePageLock = Mutex()
-    private val genrePages = mutableMapOf<String, AniWavePage>()
+    private class Genre(val name: String, var fetchedPage: AniWavePage? = null)
+    private class GenreArchive {
+        var nextPage = 1
+        var activeGenres = listOf(Genre("ecchi"), Genre("erotica"))
+        val seenUrls = mutableSetOf<String>()
+        val visiblePages = mutableListOf<AniWavePage>()
+    }
+    private var genreArchive = GenreArchive()
 
     suspend fun home(page: Int, shelf: AniWaveShelf = AniWaveShelf.LATEST): AniWavePage {
         if (page < 1) return AniWavePage(emptyList(), false)
@@ -89,40 +99,38 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
 
     private suspend fun ecchiAndErotica(requestedPage: Int): AniWavePage = genrePageLock.withLock {
         // Selecting both checkboxes on AniWave only returns titles tagged with both genres.
-        // Cache individual archive pages until home refresh so scrolling can reuse earlier results.
-        if (requestedPage == 1) genrePages.clear()
+        if (requestedPage == 1) genreArchive = GenreArchive()
+        val archive = genreArchive
         val shelf = AniWaveShelf.ECCHI_EROTICA
-        var genres = listOf("ecchi", "erotica")
-        val seen = mutableSetOf<String>()
-        var archivePage = 1
-        var visiblePage = 0
-        while (genres.isNotEmpty()) {
-            val more = mutableListOf<String>()
-            val groups = mutableListOf<List<AniWaveCard>>()
-            for (genre in genres) {
-                val url = base + shelf.path(archivePage, genre)
-                val result = genrePages.getOrPut(url) {
-                    listing(url, URI(base + shelf.path(archivePage + 1, genre)))
-                }
-                groups.add(result.cards)
-                if (result.hasNext) more.add(genre)
+        while (archive.visiblePages.size < requestedPage && archive.activeGenres.isNotEmpty()) {
+            val page = archive.nextPage
+            val groups = coroutineScope {
+                archive.activeGenres.map { genre ->
+                    async {
+                        // Retain a completed sibling if the other genre fails or the scroll is cancelled.
+                        genre.fetchedPage ?: listing(
+                            base + shelf.path(page, genre.name), URI(base + shelf.path(page + 1, genre.name)),
+                        ).also { genre.fetchedPage = it }
+                    }
+                }.awaitAll()
             }
+            // Commit the page only after both requests succeed. A failed scroll can retry this page.
             // Alternate the two genres so both are visible from the start of the TV row.
             val cards = mutableListOf<AniWaveCard>()
-            for (index in 0 until groups.maxOf { it.size }) {
+            for (index in 0 until groups.maxOf { it.cards.size }) {
                 for (group in groups) {
-                    val card = group.getOrNull(index) ?: continue
-                    if (seen.add(card.url)) cards.add(card)
+                    val card = group.cards.getOrNull(index) ?: continue
+                    if (archive.seenUrls.add(card.url)) cards.add(card)
                 }
             }
+            archive.activeGenres = archive.activeGenres.filterIndexed { index, _ -> groups[index].hasNext }
+            archive.activeGenres.forEach { it.fetchedPage = null }
+            archive.nextPage++
             if (cards.isNotEmpty()) {
-                visiblePage++
-                if (visiblePage == requestedPage) return@withLock AniWavePage(cards, more.isNotEmpty())
+                archive.visiblePages.add(AniWavePage(cards, archive.activeGenres.isNotEmpty()))
             }
-            genres = more
-            archivePage++
         }
-        AniWavePage(emptyList(), false)
+        archive.visiblePages.getOrNull(requestedPage - 1) ?: AniWavePage(emptyList(), false)
     }
 
     suspend fun search(query: String): List<AniWaveCard> {
