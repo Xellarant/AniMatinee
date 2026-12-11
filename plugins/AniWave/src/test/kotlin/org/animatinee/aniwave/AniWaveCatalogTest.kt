@@ -2,7 +2,9 @@
 package org.animatinee.aniwave
 
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -109,6 +111,59 @@ class AniWaveCatalogTest {
 
         val direct = AniWaveCatalog(base) { pages.getValue(it) }
         assertEquals(second, direct.home(2, shelf))
+    }
+
+    @Test
+    fun mergedGenreShelfStartsBothRequestsAndKeepsPublisherOrder() = runBlocking {
+        val secondStarted = CompletableDeferred<Unit>()
+        val catalog = AniWaveCatalog(base) { url ->
+            if ("=ecchi&" in url) {
+                secondStarted.await()
+                listing(card("/series/first/", "First"))
+            } else {
+                secondStarted.complete(Unit)
+                listing(card("/series/second/", "Second"))
+            }
+        }
+        val result = withTimeout(5_000) { catalog.home(1, AniWaveShelf.ECCHI_EROTICA) }
+        assertEquals(listOf("First", "Second"), result.cards.map { it.title })
+        assertFalse(result.hasNext)
+    }
+
+    @Test
+    fun mergedGenreShelfRetriesAnIncompletePageAndRefreshesFromPageOne() = runBlocking {
+        val shelf = AniWaveShelf.ECCHI_EROTICA
+        val requests = mutableListOf<String>()
+        var fail = true
+        var revision = 1
+        val catalog = AniWaveCatalog(base) { url ->
+            requests.add(url)
+            val genre = if ("=ecchi&" in url) "ecchi" else "erotica"
+            val page = if ("page=2&" in url) 2 else 1
+            if (page == 2 && genre == "erotica" && fail) throw IOException("Temporary failure")
+            val title = "$genre-$page-$revision"
+            val next = if (page == 1) {
+                """<div class="hpage"><a class="r" href="${shelf.path(2, genre)}">Next</a></div>"""
+            } else ""
+            listing(card("/series/$title/", title), next)
+        }
+        assertThrows(IOException::class.java) { runBlocking { catalog.home(2, shelf) } }
+        fail = false
+        val latest = catalog.home(2, shelf)
+        assertEquals(listOf("ecchi-2-1", "erotica-2-1"), latest.cards.map { it.title })
+        assertFalse(latest.hasNext)
+        val afterRetry = requests.size
+        assertTrue(catalog.home(3, shelf).cards.isEmpty())
+        assertEquals(latest, catalog.home(2, shelf))
+        assertEquals(afterRetry, requests.size)
+        assertEquals(2, requests.count { "page=2&" !in it })
+        assertEquals(1, requests.count { "page=2&" in it && "=ecchi&" in it })
+        assertEquals(2, requests.count { "page=2&" in it && "=erotica&" in it })
+
+        revision++
+        val refreshed = catalog.home(1, shelf)
+        assertEquals(listOf("ecchi-1-2", "erotica-1-2"), refreshed.cards.map { it.title })
+        assertEquals(listOf("ecchi-2-2", "erotica-2-2"), catalog.home(2, shelf).cards.map { it.title })
     }
 
     @Test
