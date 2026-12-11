@@ -19,6 +19,7 @@ internal class AniWaveDubMatch(
     private data class EpisodeIdentity(val titleKey: String, val dubbed: Boolean, val titleEdition: Boolean?)
     private data class Identity(val url: String, val label: Label, val year: Int?)
     private data class Cached(val time: Long, val series: AniWaveCxDetail)
+    private data class KnownSeason(val id: Int, val watch: String, val premiereYear: Int? = null)
     private val matches = LinkedHashMap<Identity, Cached>(16, 0.75f, true)
 
     suspend fun series(legacy: AniWaveDetail): AniWaveCxDetail? {
@@ -28,20 +29,22 @@ internal class AniWaveDubMatch(
         synchronized(matches) {
             matches[identity]?.takeIf { System.nanoTime() - it.time < CACHE_NANOS }?.let { return it.series }
         }
-        // These two .si editions and the .cx series were independently verified. Their
-        // public catalog identity stays usable when the site's autocomplete is rate-limited.
-        val knownSoloSeason = when (legacy.card.url.trimEnd('/')) {
-            SOLO_S2_SUB -> label.dubbed == false
-            SOLO_S2_DUB -> label.dubbed == true
-            else -> false
+        // These catalog identities were verified independently of the site's autocomplete.
+        val knownSeason = when (legacy.card.url.trimEnd('/')) {
+            SOLO_S2_SUB -> soloSeason.takeIf { label.dubbed == false }
+            SOLO_S2_DUB -> soloSeason.takeIf { label.dubbed == true }
+            DARK_SUMMONER_SUB -> darkSummoner.takeIf {
+                label.dubbed == false && legacy.year == it.premiereYear && key(title) == key(DARK_SUMMONER_TITLE)
+            }
+            else -> null
         }
         return try {
-            val known = if (knownSoloSeason) verifiedDetail(SOLO_S2_ID, SOLO_S2_WATCH, title, legacy.year) else null
+            val known = knownSeason?.let { verifiedDetail(it.id, it.watch, title, legacy.year, it.premiereYear) }
             val matched = known ?: run {
                 val candidate = search(title).filter { sameSeries(title, legacy.year, it) }
                     .distinctBy { it.id }.singleOrNull() ?: return null
                 // Both watch URLs would address the same detail endpoint.
-                if (knownSoloSeason && candidate.id == SOLO_S2_ID) return null
+                if (candidate.id == knownSeason?.id) return null
                 verifiedDetail(candidate.id, candidate.url, title, legacy.year) ?: return null
             }
             // Cache catalog identity briefly between adjacent saved episodes. Players resolve afresh.
@@ -58,14 +61,26 @@ internal class AniWaveDubMatch(
         }
     }
 
-    private suspend fun verifiedDetail(id: Int, url: String, title: String, year: Int?): AniWaveCxDetail? = try {
-        detail(url)?.takeIf {
-            it.card.id == id && sameSeries(title, year, it.card) && (it.year ?: it.card.year) == year
+    private suspend fun verifiedDetail(
+        id: Int, url: String, title: String, year: Int?, premiereYear: Int? = null,
+    ): AniWaveCxDetail? {
+        val record = try {
+            detail(url)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        if (record.card.id != id || !sameSeries(title, year, record.card)) return null
+        val declaredYear = record.year ?: record.card.year
+        if (premiereYear != null) {
+            if (key(record.card.title) != key(title)) return null
+            // This title's .cx catalog omits its year but publishes the first episode's air date.
+            val premiere = record.episodes.singleOrNull { it.number == 1 }?.airDate
+            if (premiere != null && !premiere.startsWith("$premiereYear-")) return null
+            if (declaredYear == null && premiere != null) return record.copy(year = premiereYear)
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
+        return record.takeIf { declaredYear == year }
     }
 
     fun episode(
@@ -197,8 +212,10 @@ internal class AniWaveDubMatch(
     private companion object {
         const val SOLO_S2_SUB = "https://aniwave.si/series/solo-leveling-season-2-arise-from-the-shadow"
         const val SOLO_S2_DUB = "https://aniwave.si/series/solo-leveling-season-2-arise-from-the-shadow-dub"
-        const val SOLO_S2_ID = 176496
-        const val SOLO_S2_WATCH = "https://aniwave.cx/watch/solo-leveling-season-2-arise-from-the-shadow-176496/ep-1"
+        val soloSeason = KnownSeason(176496, "https://aniwave.cx/watch/solo-leveling-season-2-arise-from-the-shadow-176496/ep-1")
+        const val DARK_SUMMONER_SUB = "https://aniwave.si/series/im-dating-a-dark-summoner"
+        const val DARK_SUMMONER_TITLE = "I'm Dating a Dark Summoner"
+        val darkSummoner = KnownSeason(208025, "https://aniwave.cx/watch/i-m-dating-a-dark-summoner-208025/ep-1", 2026)
         const val CACHE_NANOS = 5 * 60 * 1_000_000_000L
         val editionSuffix = Regex("""(?:\s*\((?:english\s+)?(?:dub(?:bed)?|sub(?:bed)?)\)|\s+english\s+(?:dubbed|subbed))$""", RegexOption.IGNORE_CASE)
         val episodeTitle = Regex("""(.+?)\s+Episode\s+([1-9][0-9]*)(?:\s+((?:english\s+)?(?:dub(?:bed)?|sub(?:bed)?)))?""", RegexOption.IGNORE_CASE)

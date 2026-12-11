@@ -292,8 +292,11 @@ internal class AniWaveProvider(
         }
         if (fragment != null && secondary == null) return false
         val original = url.newBuilder().fragment(null).build().toString()
+        suspend fun watchPage() = available {
+            Jsoup.parse(get(original), original).takeIf { it.matchesSiEpisode(url.encodedPath, secondary?.number) }
+        }
         // Old bookmarks contain the watch URL alone. Parse it once for the mirrors and parent link.
-        val page = if (secondary == null) available { Jsoup.parse(get(original), original) } else null
+        val page = if (secondary == null) watchPage() else null
         val parent = page?.let(match::parentSeries)
         val publishPrimaryWhenReady = secondary?.edition != CxEdition.DUB && parent?.dubbed != true
         val callbackLock = Any()
@@ -301,7 +304,8 @@ internal class AniWaveProvider(
         val emitCaption: (SubtitleFile) -> Unit = { track -> synchronized(callbackLock) { subtitleCallback(track) } }
         return coroutineScope {
             val legacyRequest = async {
-                val streams = if (secondary == null && page == null) emptyList() else available { playback.resolve(original, page) }.orEmpty()
+                val primaryPage = if (secondary == null) page else watchPage()
+                val streams = primaryPage?.let { available { playback.resolve(original, it) } }.orEmpty()
                 // Native playback may reject a URL after loadLinks. Publish the original source as soon as it resolves.
                 if (publishPrimaryWhenReady) emitLegacy(streams, emitLink)
                 streams
