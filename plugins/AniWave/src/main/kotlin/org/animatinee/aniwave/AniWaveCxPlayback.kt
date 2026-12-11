@@ -10,16 +10,12 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 
 internal data class AniWaveCxStream(val url: String, val server: String, val quality: String)
 internal data class AniWaveCxSubtitle(val url: String, val language: String)
@@ -123,32 +119,18 @@ private fun deliveryUrl(value: String?): String? {
     }
 }
 
-private suspend fun postGuestRequest(bytes: ByteArray): ByteArray = suspendCancellableCoroutine { waiting ->
+private suspend fun postGuestRequest(bytes: ByteArray): ByteArray {
     val type = "application/x-protobuf".toMediaType()
     val request = Request.Builder().url("https://aniwave.cx/api/p").post(bytes.toRequestBody(type)).build()
-    val call = guestClient.newCall(request)
-    waiting.invokeOnCancellation { call.cancel() }
-    call.enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) {
-            waiting.resumeWith(Result.failure(IOException("Could not reach AniWave's guest player.")))
+    return guestClient.newCall(request).readGuestBody { response ->
+        val mime = response.body.contentType()
+        if (!response.isSuccessful || mime?.type != "application" || mime.subtype != "x-protobuf") {
+            throw IOException("AniWave did not return a player response.")
         }
-
-        override fun onResponse(call: Call, response: Response) {
-            val result = try {
-                response.use {
-                    if (!it.isSuccessful || it.body.contentType()?.let { mime -> mime.type == "application" && mime.subtype == "x-protobuf" } != true) {
-                        throw IOException("AniWave did not return a player response.")
-                    }
-                    val source = it.body.source()
-                    if (source.request(MAX_REPLY + 1L)) throw IOException("Oversized player response.")
-                    Result.success(source.readByteArray())
-                }
-            } catch (_: IOException) {
-                Result.failure(IOException("AniWave did not return a usable player response."))
-            }
-            waiting.resumeWith(result)
-        }
-    })
+        val source = response.body.source()
+        if (source.request(MAX_REPLY + 1L)) throw IOException("Oversized player response.")
+        source.readByteArray()
+    }
 }
 
 // Wire fields are defined by the site's public aniwave-player.js. Mirror its Proto3

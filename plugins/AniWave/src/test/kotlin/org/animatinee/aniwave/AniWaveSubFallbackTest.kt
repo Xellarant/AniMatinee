@@ -139,6 +139,47 @@ class AniWaveSubFallbackTest {
         assertEquals(0, searches)
     }
 
+    @Test fun episodeFourRejectsAPageForThreeAndKeepsItsExactSavedFallback() = runBlocking {
+        val four = episode.replace("episode-13", "episode-4")
+        val bookmark = savedSubBookmark().replace("episode-13", "episode-4").replace("/ep-13", "/ep-4")
+        val three = episode.replace("episode-13", "episode-3")
+        val previousHeading = watch().replace("Episode 13", "Episode 3")
+        val wrongCanonical = """<head><link rel="canonical" href="$three"></head>""" + watch().replace("Episode 13", "Episode 4")
+        for (page in listOf(previousHeading, wrongCanonical)) {
+            val provider = AniWaveProvider({ url ->
+                assertEquals("Only the requested watch page should be fetched", four, url)
+                page
+            }, { _, _ -> error("A different page must never be used to discover a fallback") }) { id, number, dub, _, _ ->
+                assertEquals(176496, id)
+                assertEquals(4, number)
+                assertFalse(dub)
+                AniWaveCxOptions(listOf(AniWaveCxStream("https://media.test/four.m3u8", "Test", "Auto")))
+            }
+            val links = mutableListOf<ExtractorLink>()
+            assertTrue(provider.loadLinks(bookmark, false, {}, { links += it }))
+            assertEquals(listOf("https://media.test/four.m3u8"), links.map { it.url })
+            assertThrows(ErrorLoadingException::class.java) {
+                runBlocking { provider.loadLinks(four, false, {}, { error("Wrong episode published") }) }
+            }
+        }
+    }
+
+    @Test fun watchIdentityKeepsFractionalSpecialsAndPagesWithoutANumber() = runBlocking {
+        val special = episode.replace("episode-13", "episode-3.5")
+        for (heading in listOf("Episode 3.5 English Subbed", "Bonus Episode")) {
+            val provider = AniWaveProvider({ url ->
+                when (url) {
+                    special -> watch().replace("Episode 13 English Subbed", heading)
+                    player -> bloggerPage()
+                    else -> error("Unexpected request")
+                }
+            }, { _, _ -> error("No alternate season match") })
+            val links = mutableListOf<ExtractorLink>()
+            assertTrue(provider.loadLinks(special, false, {}, { links += it }))
+            assertEquals(listOf(primary), links.map { it.url })
+        }
+    }
+
     @Test fun unknownSeriesKeepsItsLegacyPlayerDuringSearchOutageAndUnverifiedParentsNeverSearch() = runBlocking {
         fun unknown(value: String) = value.replace("solo-leveling-season-2-arise-from-the-shadow", "fixture-academy-season-2")
             .replace(title, "Fixture Academy Season 2")

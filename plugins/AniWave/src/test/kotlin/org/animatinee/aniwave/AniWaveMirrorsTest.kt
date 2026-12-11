@@ -26,6 +26,19 @@ class AniWaveMirrorsTest {
         <select class="mirror" name="mirror">$options</select>
     """.trimIndent()
 
+    private fun watch(number: Int) = "https://aniwave.si/example-episode-$number-english-subbed/"
+
+    private fun numberedPage(number: Int, selected: String, options: String, vararg nav: Pair<String, String>): String {
+        val links = nav.joinToString("") { (rel, url) -> """<a rel="$rel" href="$url">$rel</a>""" }
+        return """
+            <link rel="canonical" href="${watch(number)}">
+            <article><div class="megavid"><div class="mvelement">
+                <h1 class="entry-title">Example Episode $number English Subbed</h1>
+                <div class="naveps bignav"><div class="nvs">$links</div></div>
+            </div></div>${episodePage(selected, options)}</article>
+        """.trimIndent()
+    }
+
     private fun playerPage(vararg ids: String): String {
         val mapper = ObjectMapper()
         val formats = ids.map { mapOf("url" to "$media$it", "audioChannels" to 2, "height" to 720, "mimeType" to "video/mp4") }
@@ -74,6 +87,91 @@ class AniWaveMirrorsTest {
             }
         }.resolve(episode)
         assertEquals(listOf(AniWaveStream(media + "working", 720, "HD-2")), streams)
+    }
+
+    @Test
+    fun openingEitherEpisodeFirstSkipsOnlyTheRecordingSharedByNeighbors() = runBlocking {
+        val shared = blogger + "shared"
+        val third = blogger + "third"
+        val fourth = blogger + "fourth"
+        val pages = mapOf(
+            watch(3) to numberedPage(3, shared, option("HD-2", third), "next" to watch(4)),
+            watch(4) to numberedPage(4, fourth, option("HD-1", fourth) + option("Backup", shared), "prev" to watch(3)),
+            shared to playerPage("repeated"),
+            third to playerPage("three"),
+            fourth to playerPage("four"),
+        )
+        for ((number, expected) in listOf(4 to "four", 3 to "three")) {
+            val requests = ConcurrentLinkedQueue<String>()
+            val playback = AniWavePlayback { url ->
+                requests.add(url)
+                pages.getValue(url)
+            }
+            assertEquals(listOf(media + expected), playback.resolve(watch(number)).map { it.url })
+            assertEquals(listOf(watch(3), watch(4), if (number == 3) third else fourth).sorted(), requests.sorted())
+        }
+    }
+
+    @Test
+    fun sharedPlayerAsTheOnlyMirrorReturnsNoLegacyLinkEvenOnFirstOpen() = runBlocking {
+        val shared = blogger + "same"
+        val pages = mapOf(
+            watch(3) to numberedPage(3, shared, option("HD-2", shared), "next" to watch(4)),
+            watch(4) to numberedPage(4, shared, option("HD-1", shared), "prev" to watch(3)),
+            shared to playerPage("repeated"),
+        )
+        val requests = ConcurrentLinkedQueue<String>()
+        val playback = AniWavePlayback { url ->
+            requests.add(url)
+            pages.getValue(url)
+        }
+        assertEquals(emptyList<AniWaveStream>(), playback.resolve(watch(4)))
+        assertEquals(listOf(watch(3), watch(4)).sorted(), requests.sorted())
+    }
+
+    @Test
+    fun unverifiedNeighborsCannotSuppressTheRequestedPlayer() = runBlocking {
+        val selected = blogger + "selected"
+        val offsite = "https://other.example/example-episode-5-english-subbed/"
+        val current = numberedPage(4, selected, "", "prev" to watch(3), "next" to offsite)
+        val unusableNeighbors = listOf(
+            numberedPage(3, selected, "", "next" to watch(8)),
+            numberedPage(2, selected, "", "next" to watch(4)),
+            null,
+        )
+        for (neighbor in unusableNeighbors) {
+            val requests = ConcurrentLinkedQueue<String>()
+            val playback = AniWavePlayback { url ->
+                requests.add(url)
+                when (url) {
+                    watch(4) -> current
+                    watch(3) -> neighbor ?: throw IOException("unavailable neighbor")
+                    selected -> playerPage("four")
+                    else -> error("Unexpected request")
+                }
+            }
+            assertEquals(listOf(media + "four"), playback.resolve(watch(4)).map { it.url })
+            assertEquals(listOf(watch(3), watch(4), selected).sorted(), requests.sorted())
+        }
+    }
+
+    @Test
+    fun aRepeatedVisitResolvesFreshMediaWithoutRefetchingTheNeighborPage() = runBlocking {
+        val selected = blogger + "selected"
+        var mediaVersion = 0
+        val requests = ConcurrentLinkedQueue<String>()
+        val playback = AniWavePlayback { url ->
+            requests.add(url)
+            when (url) {
+                watch(4) -> numberedPage(4, selected, "", "prev" to watch(3))
+                watch(3) -> numberedPage(3, blogger + "other", "", "next" to watch(4))
+                selected -> playerPage("four-${++mediaVersion}")
+                else -> error("Unexpected request")
+            }
+        }
+        assertEquals(listOf(media + "four-1"), playback.resolve(watch(4)).map { it.url })
+        assertEquals(listOf(media + "four-2"), playback.resolve(watch(4)).map { it.url })
+        assertEquals(listOf(watch(3), watch(4), watch(4), selected, selected).sorted(), requests.sorted())
     }
 
     @Test

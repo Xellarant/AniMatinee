@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException
 import com.fasterxml.jackson.databind.ObjectMapper
 import java.net.URI
 import java.net.URISyntaxException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,15 +22,64 @@ internal data class AniWaveStream(val url: String, val height: Int?, val server:
 internal class AniWavePlayback(private val get: suspend (String) -> String) {
     private val mapper = ObjectMapper()
     private val playerRequests = Semaphore(3)
+    private data class WatchPlayers(val players: Map<String, String?>, val neighbors: List<URI>)
+    private data class RecentPage(val time: Long, val page: WatchPlayers)
+    private val recentPages = LinkedHashMap<String, RecentPage>(32, 0.75f, true)
 
-    suspend fun resolve(episodeUrl: String, page: String? = null): List<AniWaveStream> {
+    suspend fun resolve(episodeUrl: String, page: Document? = null): List<AniWaveStream> {
         val location = httpsUri(episodeUrl)?.takeIf { it.host == "aniwave.si" } ?: return emptyList()
-        val episode = Jsoup.parse(page ?: get(episodeUrl), episodeUrl)
+        val episode = page ?: Jsoup.parse(get(episodeUrl), episodeUrl)
+        val current = rememberPage(location, episode)
+        if (current.players.isEmpty()) return emptyList()
+        // Some adjacent, correctly numbered watch pages embed the exact same recording.
+        // Only a reciprocal episode link is evidence that the embed belongs to two episodes.
+        val shared = coroutineScope {
+            current.neighbors.map { neighbor -> async {
+                val other = neighborPage(neighbor)
+                if (other?.neighbors?.any { it.path.trimEnd('/') == location.path.trimEnd('/') } == true) {
+                    other.players.keys
+                } else emptySet()
+            } }.awaitAll().flatten().toSet()
+        }
         // Signed media URLs expire. Resolve the publisher's distinct players on each playback attempt.
         return coroutineScope {
-            players(episode, location).map { (player, label) ->
+            current.players.filterKeys { it !in shared }.map { (player, label) ->
                 async { playerRequests.withPermit { resolvePlayer(player, label) } }
             }.awaitAll().flatten().distinctBy { it.url }
+        }
+    }
+
+    private fun rememberPage(location: URI, doc: Document): WatchPlayers {
+        val number = siEpisodeNumber(location.rawPath)
+        val neighbors = if (number == null) emptyList() else listOf("prev", "next").mapNotNull { rel ->
+            doc.select("article .naveps a[rel=$rel][href]").mapNotNull { link ->
+                httpsUri(link.attr("href"), location)?.takeIf {
+                    it.host == location.host && it.rawQuery == null &&
+                        siEpisodeNumber(it.rawPath)?.let { other -> other != number } == true
+                }
+            }.distinct().singleOrNull()
+        }.distinct()
+        val page = WatchPlayers(players(doc, location), neighbors)
+        synchronized(recentPages) {
+            recentPages[location.rawPath.trimEnd('/')] = RecentPage(System.nanoTime(), page)
+            if (recentPages.size > 32) recentPages.remove(recentPages.keys.first())
+        }
+        return page
+    }
+
+    private suspend fun neighborPage(url: URI): WatchPlayers? {
+        synchronized(recentPages) {
+            val cached = recentPages[url.rawPath.trimEnd('/')]
+            if (cached != null && System.nanoTime() - cached.time < TimeUnit.MINUTES.toNanos(5)) return cached.page
+        }
+        return try {
+            val location = url.toString()
+            val doc = Jsoup.parse(get(location), location)
+            if (doc.matchesSiEpisode(url.rawPath, null)) rememberPage(url, doc) else null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
         }
     }
 

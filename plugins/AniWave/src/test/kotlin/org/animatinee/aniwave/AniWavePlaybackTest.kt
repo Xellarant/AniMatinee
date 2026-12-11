@@ -5,9 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,6 +78,35 @@ class AniWavePlaybackTest {
             assertEquals(listOf(360 to "$cdn?sd", 720 to "$cdn?hd"), formats)
             for (link in links) {
                 assertEquals("User-Agent for ${link.quality}p", expectedAgent, link.headers["User-Agent"])
+            }
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun cancellingGuestPageClosesAStalledHttpResponse() = runBlocking {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5_000
+            val bodyStarted = CompletableDeferred<Unit>()
+            val peerSawClose = async(Dispatchers.IO) {
+                server.accept().use { socket ->
+                    socket.soTimeout = 5_000
+                    val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                    while (!reader.readLine().isNullOrEmpty()) { /* Consume the HTTP request headers. */ }
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\na".toByteArray(Charsets.US_ASCII))
+                        flush()
+                    }
+                    bodyStarted.complete(Unit)
+                    // Keep the second byte pending until cancellation closes the client connection.
+                    try { reader.read() == -1 } catch (_: SocketException) { true }
+                }
+            }
+            val page = launch { aniWaveGuestPage("http://127.0.0.1:${server.localPort}/stalled") }
+            withTimeout(10_000L) {
+                bodyStarted.await()
+                page.cancel()
+                assertTrue("The server still has an open HTTP connection", peerSawClose.await())
+                page.join()
             }
         }
     }

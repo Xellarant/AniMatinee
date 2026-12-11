@@ -4,12 +4,17 @@ package org.animatinee.aniwave
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AniWaveDubMatchTest {
+    private fun AniWaveDubMatch.parentSeries(url: String, html: String) =
+        parentSeries(Jsoup.parse(html, url))
+
     private val seriesUrl = "https://aniwave.si/series/dragon-ball-daima-dub/"
     private val watchUrl = "https://aniwave.si/dragon-ball-daima-dub-episode-2/"
     private val sourceEpisode = AniWaveEpisode(watchUrl, 2, "Dragon Ball Daima (Dub) Episode 2", null, true)
@@ -135,6 +140,32 @@ class AniWaveDubMatchTest {
         assertEquals(dubEpisode, match.episode(legacy, sourceEpisode, unordered))
         assertEquals(1, searches)
         assertEquals(1, details)
+    }
+
+    @Test fun wholeSeasonMatchesInLinearPassesAndKeepsOnlyUnambiguousEpisodes() {
+        val season = (1..300).map { n ->
+            sourceEpisode.copy(number = n, title = "Dragon Ball Daima (Dub) Episode $n", url = "$watchUrl$n")
+        }
+        val other = season.map { dubEpisode.copy(number = it.number!!) }.reversed()
+        val originals = CountedList(season + season.last().copy(url = watchUrl))
+        val alternatives = CountedList(other + other.last())
+        val match = AniWaveDubMatch({ emptyList() }, { null })
+
+        val aligned = match.alignedEpisodes(legacy.copy(episodes = originals), target.copy(episodes = alternatives))
+
+        assertEquals((2 until 300).toList(), aligned.values.map { it.number })
+        assertTrue("Repeatedly traversed the original season", originals.reads <= originals.size * 6)
+        assertTrue("Repeatedly traversed the alternate season", alternatives.reads <= alternatives.size * 2)
+    }
+
+    private class CountedList<T>(private val entries: List<T>) : AbstractList<T>() {
+        var reads = 0
+            private set
+        override val size get() = entries.size
+        override fun get(index: Int): T {
+            reads++
+            return entries[index]
+        }
     }
 
     @Test fun localizedAliasMustMatchTheCompleteTitle() = runBlocking {
