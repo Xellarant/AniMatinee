@@ -1,0 +1,26 @@
+{
+  "fingerprint": "5e8fbd57928471c958469330c172e14cf35fb5cee1509b84316be1f7294b81de",
+  "plugin": {
+    "apiVersion": 1,
+    "authors": [
+      "AniMatinee"
+    ],
+    "description": "Anime from aniwave.cx and aniwave.bz, including English dubs and captions on supported episodes",
+    "fileHash": "sha256-9d6dfeff3158934be680180956ffda952bf811787a2f12ed4cf4b43c7642b2f0",
+    "fileSize": 149322,
+    "internalName": "AniWave",
+    "language": "en",
+    "name": "AniWave",
+    "repositoryUrl": "https://github.com/Xellarant/AniMatinee",
+    "status": 3,
+    "tvTypes": [
+      "Anime",
+      "AnimeMovie",
+      "OVA"
+    ],
+    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/AniWave/170/AniWave.cs3",
+    "version": 170
+  },
+  "repository": "Xellarant/AniMatinee",
+  "source": "60e66f716849eec2484a7b3b485a845e14bea82e"
+}
