@@ -79,4 +79,34 @@ class AniWaveMirrorTransportTest {
         }
         assertEquals(1, calls)
     }
+
+    @Test fun aRateLimitedAnilistProxyUsesOneDirectUpstreamRequest() = runBlocking {
+        val proxy = "https://aniwave.cx/api/anilist"
+        val calls = mutableListOf<String>()
+        val result = withAniListFallback(proxy) { url ->
+            calls += url
+            if (url == proxy) throw AniWaveRequestException(AniWaveFailure.at(AniWaveStage.CATALOG, url, AniWaveProblem.HTTP, 429))
+            "metadata"
+        }
+        assertEquals("metadata", result)
+        assertEquals(listOf(proxy, "https://graphql.anilist.co"), calls)
+    }
+
+    @Test fun anilistFallbackDoesNotRetryAccessErrorsOrUnrelatedEndpoints() {
+        for ((url, problem, status) in listOf(
+            Triple("https://aniwave.cx/api/anilist", AniWaveProblem.HTTP, 403),
+            Triple("https://aniwave.cx/api/anilist", AniWaveProblem.TLS, null),
+            Triple("https://aniwave.cx/api/p", AniWaveProblem.HTTP, 429),
+            Triple("https://graphql.anilist.co", AniWaveProblem.HTTP, 429),
+        )) {
+            var calls = 0
+            assertThrows(AniWaveRequestException::class.java) {
+                runBlocking { withAniListFallback(url) {
+                    calls++
+                    throw AniWaveRequestException(AniWaveFailure.at(AniWaveStage.CATALOG, url, problem, status))
+                } }
+            }
+            assertEquals(1, calls)
+        }
+    }
 }

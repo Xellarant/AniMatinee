@@ -30,6 +30,8 @@ Dev v169 was published from `d2abb1f` after [Actions run #169](https://github.co
 
 Paste an AniWave.cx, AniWave.bz, legacy AniWave.si or AniWaves.stream title or episode URL into the AniWave provider's search to open its matching title. Dub/sub choices saved in the URL are preserved. Catalog and player requests try the established `.bz` mirror once when `.cx` has a DNS, connection or timeout failure. The player repeats its watch-page preflight on the selected origin; TLS and HTTP failures do not trigger a mirror retry. Saved catalog identities remain canonical `.cx` URLs.
 
+**Ecchi** and **Erotica** are restored as separate home shelves using the original AniWave.si genre archives. They retain their original genre definitions and pagination. Missing title descriptions use the exact AniList catalog ID; short sequel notes can include clearly labeled background from an explicitly linked prequel. Existing complete descriptions are preserved. The metadata client follows the site's direct AniList fallback when its proxy is rate limited or unavailable. See [description and shelf verification](docs/aniwave-domain-checks.md#title-descriptions-and-restored-genre-shelves).
+
 On Google TV with CloudStream 4.9.1, open the controls during playback and choose **Source → Subtitles → English → Apply** when the stream offers English captions. **Load from Internet** in the same menu can search for additional subtitles when an online subtitle provider is active. For streams with multiple audio tracks, choose **Tracks → Audio tracks**.
 
 ## Developing a plugin

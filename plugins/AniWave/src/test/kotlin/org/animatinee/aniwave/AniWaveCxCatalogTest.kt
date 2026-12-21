@@ -197,6 +197,26 @@ class AniWaveCxCatalogTest {
         assertEquals(listOf("$base/i/p/search.jpg", "https://cdn.test/cover.jpg", null), catalog.search("show").map { it.poster })
     }
 
+    @Test fun plotFallbackIsDeferredUntilDisplayAndNeverChangesEpisodeOrCatalogIdentity() = runBlocking {
+        var lookups = 0
+        val catalog = AniWaveCxCatalog(base, {
+            """{"status":"success","data":{"id":7,"title":{"english":"Show"},"format":"TV","episodes":[{"episodeNumber":1}]}}"""
+        }, { url, body ->
+            lookups++
+            assertEquals("$base/api/anilist", url)
+            assertEquals(7, ObjectMapper().readTree(body).at("/variables/id").intValue())
+            """{"data":{"Media":{"id":7,"title":{"english":"Show"},"format":"TV","description":"A complete synopsis."}}}"""
+        })
+        val identity = requireNotNull(catalog.detail("$base/watch/7/ep-1"))
+        assertEquals(0, lookups)
+        assertNull(identity.plot)
+        val displayed = catalog.withDescription(identity)
+        assertEquals("A complete synopsis.", displayed.plot)
+        assertEquals(identity.card, displayed.card)
+        assertEquals(identity.episodes, displayed.episodes)
+        assertEquals(1, lookups)
+    }
+
     @Test fun unreleasedAndMissingEpisodesDoNotBecomePlayablePlaceholders() = runBlocking {
         for (fields in listOf(
             """"status":"NOT_YET_RELEASED","episodes":[{"episodeNumber":1}]""",

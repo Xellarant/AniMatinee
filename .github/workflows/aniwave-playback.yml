@@ -38,7 +38,8 @@ jobs:
         env:
           ANIMATINEE_PLAYBACK_LIVE: '1'
           ANIMATINEE_NETWORK_CHECK: '1'
-        run: bash gradlew --no-daemon -PaniMatineeModules=AniWave :AniWave:testDebugUnitTest --tests org.animatinee.aniwave.AniWaveLivePlaybackTest --tests org.animatinee.aniwave.AniWaveNetworkCheckTest --rerun
+          ANIMATINEE_CATALOG_LIVE: '1'
+        run: bash gradlew --no-daemon -PaniMatineeModules=AniWave :AniWave:testDebugUnitTest --tests org.animatinee.aniwave.AniWaveLivePlaybackTest --tests org.animatinee.aniwave.AniWaveNetworkCheckTest --tests org.animatinee.aniwave.AniWaveCatalogLiveTest --rerun
       - name: Upload playback test results
         if: always() && !cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -47,6 +48,7 @@ jobs:
           path: |
             plugins/AniWave/build/test-results/testDebugUnitTest/TEST-org.animatinee.aniwave.AniWaveLivePlaybackTest.xml
             plugins/AniWave/build/test-results/testDebugUnitTest/TEST-org.animatinee.aniwave.AniWaveNetworkCheckTest.xml
+            plugins/AniWave/build/test-results/testDebugUnitTest/TEST-org.animatinee.aniwave.AniWaveCatalogLiveTest.xml
             ${{ runner.temp }}/aniwave-network.json
           if-no-files-found: warn
           retention-days: 7

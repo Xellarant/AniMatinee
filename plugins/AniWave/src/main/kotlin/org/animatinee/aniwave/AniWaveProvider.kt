@@ -107,7 +107,8 @@ internal class AniWaveProvider(
     override var lang = "en"
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA)
     override val hasMainPage = true
-    override val mainPage = AniWaveCxShelf.entries.map { MainPageData(name = it.label, data = it.data) }
+    override val mainPage = AniWaveCxShelf.entries.map { MainPageData(name = it.label, data = it.data) } +
+        listOf(AniWaveShelf.ECCHI, AniWaveShelf.EROTICA).map { MainPageData(name = it.label, data = it.data) }
     override val hasDownloadSupport = false
     override val hasChromecastSupport = false
 
@@ -291,7 +292,8 @@ internal class AniWaveProvider(
             description = ep.plot
         }, fix = false)
 
-    private suspend fun cxDetail(detail: AniWaveCxDetail, url: String, edition: CxEdition): LoadResponse {
+    private suspend fun cxDetail(original: AniWaveCxDetail, url: String, edition: CxEdition): LoadResponse {
+        val detail = cx.withDescription(original)
         val item = detail.card
         val type = cxType(item.format)
         val response = if (type == TvType.AnimeMovie && detail.episodes.size <= 1) {
@@ -469,9 +471,9 @@ private val guestHttp by lazy {
     OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
 }
 
-private suspend fun aniWaveGuestJson(url: String, body: String): String = guestText(
-    Request.Builder().url(url).post(body.toRequestBody("application/json".toMediaType())),
-)
+private suspend fun aniWaveGuestJson(url: String, body: String): String = withAniListFallback(url) { endpoint ->
+    guestText(Request.Builder().url(endpoint).post(body.toRequestBody("application/json".toMediaType())))
+}
 
 internal suspend fun aniWaveGuestPage(url: String): String = guestText(Request.Builder().url(url))
 

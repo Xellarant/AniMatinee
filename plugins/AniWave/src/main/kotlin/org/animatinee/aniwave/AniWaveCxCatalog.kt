@@ -61,6 +61,7 @@ internal class AniWaveCxCatalog(
 ) {
     private val origin = URI(baseUrl.trimEnd('/'))
     private val mapper = ObjectMapper()
+    private val descriptions = AniWaveDescriptions(origin.toString(), postJson)
 
     // These cards stay browsable when the site's rotating widgets change or autocomplete is busy.
     // Episode metadata, audio options and playback still resolve live through each catalog ID.
@@ -170,6 +171,10 @@ internal class AniWaveCxCatalog(
             card.year, data.strings("genres"), data.positiveInt("duration"), episodes,
         )
     }
+
+    // Matching/bookmark recovery needs identity and episode data, not extra plot requests.
+    suspend fun withDescription(detail: AniWaveCxDetail): AniWaveCxDetail =
+        detail.copy(plot = descriptions.resolve(detail.card.id, detail.plot))
 
     private fun card(row: JsonNode): AniWaveCxCard? {
         val id = row.positiveInt("id") ?: return null

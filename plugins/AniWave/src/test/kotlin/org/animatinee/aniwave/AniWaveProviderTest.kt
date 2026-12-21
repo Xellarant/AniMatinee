@@ -61,7 +61,9 @@ class AniWaveProviderTest {
         assertEquals("https://aniwave.cx", provider.mainUrl)
         assertEquals("English Dubbed", sections.first().name)
         assertEquals("DUBBED", sections.first().data)
-        assertEquals(4, sections.size)
+        assertEquals(6, sections.size)
+        assertTrue(sections.any { it.name == "Ecchi" && it.data == "ECCHI" })
+        assertTrue(sections.any { it.name == "Erotica" && it.data == "EROTICA" })
         assertEquals(sections.size, sections.distinctBy { it.data }.size)
         fun request(name: String) = sections.single { it.name == name }.let {
             MainPageRequest(it.name, it.data, it.horizontalImages)

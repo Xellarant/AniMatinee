@@ -89,6 +89,20 @@ The live probes also identify **HLS playlist**, **video segment** and **subtitle
 
 ## Verification scope
 
+### Title descriptions and restored genre shelves
+
+The switch to four `.cx` home categories omitted the existing Ecchi and Erotica shelf definitions. Their original `.si` genre archives now respond with HTTP 200 and distinct filtered lists, so both rows are registered again alongside the four `.cx` rows. They use the existing genre filter and pagination parser. An outage of the legacy source does not change the `.cx` catalog identities or playback route.
+
+Live inspection reproduced missing title synopses for *Full Clearing Another World Under a Goddess with Zero Believers*, *I'm Dating a Dark Summoner* and *TANK CHAIR*: their ordinary detail responses had no synopsis, while AniList supplied descriptions for the same catalog IDs. Complete publisher descriptions remain untouched. Missing or placeholder plots use a bounded, cached query by exact AniList ID; mismatched response IDs are rejected and metadata failures leave the original title/episodes usable.
+
+Extra synopsis lookups run only when displaying a title's details. Catalog identity checks, saved-bookmark recovery and playback resolution do not perform these optional plot requests.
+
+Brief descriptions such as “Second season of …” retain the season note and can add a labeled **Series background** paragraph from a unique, explicitly linked TV prequel. The lookup follows at most two prequel links, rejects ambiguous/cyclic links and never uses sequel or side-story descriptions. It does not infer a related title from a similar name or use an episode synopsis as the series plot.
+
+The public site's `anilist.js` uses `https://graphql.anilist.co` when `/api/anilist` is unavailable; the client now follows that route after proxy rate limits, server errors or connection failures. It preserves the same query/body and does not retry HTTP access errors, TLS failures or upstream failures recursively. The opt-in catalog check uses `ANIMATINEE_CATALOG_LIVE=1` and exercises *Blue Box*, *Full Clearing Another World…*, the third season of *As a Reincarnated Aristocrat…*, and the two restored shelves through the provider.
+
+Local verification with the catalog check enabled passed **139 tests**, with seven unrelated opt-in checks skipped. The three sampled details pages supplied substantive plots, both genre shelves returned nonempty distinct lists, and packaging completed successfully. Fixture regressions cover placeholder/missing descriptions, exact-ID validation, preserved full plots, prequel context, caching, cancellation and unchanged bookmark/episode identity.
+
 ### GitHub runner connection investigation
 
 The first five-case GitHub run stopped at the catalog, before reaching any player or Death Note's CDN. [The diagnostic run](https://github.com/Xellarant/AniMatinee/actions/runs/50783570470) isolated the failure:
