@@ -103,6 +103,8 @@ The public site's `anilist.js` uses `https://graphql.anilist.co` when `/api/anil
 
 Local verification with the catalog check enabled passed **139 tests**, with seven unrelated opt-in checks skipped. The three sampled details pages supplied substantive plots, both genre shelves returned nonempty distinct lists, and packaging completed successfully. Fixture regressions cover placeholder/missing descriptions, exact-ID validation, preserved full plots, prequel context, caching, cancellation and unchanged bookmark/episode identity.
 
+[The GitHub live run](https://github.com/Xellarant/AniMatinee/actions/runs/50815460458) also passed all seven checks without skips: the title/shelf check, five playback cases and the network comparison. [The branch build](https://github.com/Xellarant/AniMatinee/actions/runs/50815461521) passed the ordinary tests and packaging. Google TV rendering of the updated plots and restored home rows still needs a device retest.
+
 ### GitHub runner connection investigation
 
 The first five-case GitHub run stopped at the catalog, before reaching any player or Death Note's CDN. [The diagnostic run](https://github.com/Xellarant/AniMatinee/actions/runs/50783570470) isolated the failure:
