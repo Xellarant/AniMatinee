@@ -2,7 +2,7 @@
 
 ## Findings
 
-**Current published build: Dev v176**, built from `ed9d3f2ab39a43067acab87d1d6eae6b785396ca`. [Actions run #176](https://github.com/Xellarant/AniMatinee/actions/runs/50816040054) passed build and publication. The [AniWave v176 release](https://github.com/Xellarant/AniMatinee/releases/tag/AniWave-v176) includes the mirror fallback, title-description improvements and restored genre shelves. Google TV retesting of those changes remains pending.
+**Current published build: Dev v192**, built from `901e67b73777a0d5a0e6e7775ef09bfc73382d63`. [Actions run #192](https://github.com/Xellarant/AniMatinee/actions/runs/50889387861) passed build and publication. The [AniWave v192 release](https://github.com/Xellarant/AniMatinee/releases/tag/AniWave-v192) adds metadata cooldowns, cached-description recovery, bounded failure diagnostics and six independent catalog checks. It retains the mirror fallback, title-description improvements and restored genre shelves from v176. Google TV retesting remains pending. The [published-cloud trial](maintenance/2026-12-21-metadata-cloud-trial.md) still failed two cold description checks, so the local daily maintenance schedule remains active.
 
 **Historical playback baseline: Dev v169**, built from `d2abb1f36c1da66c683a47d67fcde638ff6318d8`. [Actions run #169](https://github.com/Xellarant/AniMatinee/actions/runs/50708876265) and the [v169 release](https://github.com/Xellarant/AniMatinee/releases/tag/AniWave-v169) record the original playback/header fix. Later sections describe the subsequent changes included in v176; they are no longer unpublished checkout work.
 

@@ -1,6 +1,6 @@
 # Metadata resilience cloud trial · 21 December 2026
 
-**FAIL. Keep local maintenance enabled.** Two cold title descriptions failed on the published cloud computer. A separate documentation URL also returned 403. No schedule changes, Stable promotion, issue reconciliation, provider modifications or independent AniWaves.stream player work.
+**FAIL. Keep local maintenance enabled.** Two cold title descriptions failed on the published cloud computer. A separate documentation URL also returned 403 and was repaired during closeout. The trial made no schedule changes, Stable promotion, issue reconciliation, provider modifications or independent AniWaves.stream player changes.
 
 The overall clock started at 19:35:17 UTC. This fresh task first observed the clock at 19:54:50. Cloud checks finished at 20:04:20, 29m 03s into the overall budget. Verification and cleanup were reserved from 23:05:17 ahead of the 23:35:17 soft target.
 
@@ -57,6 +57,8 @@ After that frozen-source check, the reference was repaired to [the official GitH
 
 Stable and Dev descriptors matched the checkout. Both indexes loaded and Stable was empty. Each Dev artifact and build.json returned 200. Versioned URL, plugin record, repository, source and fingerprint formats, size and SHA-256 were checked against the published records.
 
+Packages at trial time, before publication of the metadata improvements:
+
 | Module | Dev | Bytes | SHA-256 |
 | --- | ---: | ---: | --- |
 | AniWave | 176 | 160077 | afde402bce5f4a2dc6d2ae1ddbef6af6944716899c92d1614051ce0e6d851849 |
@@ -66,3 +68,7 @@ Stable and Dev descriptors matched the checkout. Both indexes loaded and Stable 
 ## Review
 
 The implementation passed [push CI](https://github.com/Xellarant/AniMatinee/actions/runs/50885259187) and [PR CI](https://github.com/Xellarant/AniMatinee/actions/runs/50885470069). The cloud report also exercised branch push and build-workflow dispatch. The updated [GitHub live workflow](https://github.com/Xellarant/AniMatinee/actions/runs/50887876355) passed on the same runtime source. Its JUnit artifacts were independently verified: **six catalog checks, five playback cases and one network check**, with zero failures, errors or skips. Runner results cannot replace the two cloud failures. No cloud daily job was created; the local 06:00 America/Los_Angeles job and four-hour soft budget remain unchanged. Schedule binding remains unverified because the trial failed before cutover.
+
+## Publication closeout
+
+[PR #24](https://github.com/Xellarant/AniMatinee/pull/24) merged the verified implementation and repaired reference as `901e67b73777a0d5a0e6e7775ef09bfc73382d63`. [Master run #192](https://github.com/Xellarant/AniMatinee/actions/runs/50889387861) passed build and publication. AniWave **Dev v192** is indexed in **anmdev**; its 174346-byte package matches catalog SHA-256 `45bfa1bae658e3d6544a0f2b0992d604230a88c334cdff94917dd60e2059fa46`, has a valid ZIP and version 192 manifest, and its build metadata records that source commit. Cineverse v147 and PlutoTV v139 remained unchanged. Stable was not promoted. Publication does not change the failed cloud-trial result or authorize the conditional schedule cutover.
