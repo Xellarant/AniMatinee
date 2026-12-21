@@ -12,20 +12,22 @@ internal class AniWaveFramePlayback(private val get: suspend (String) -> String)
     private val mapper = ObjectMapper()
 
     suspend fun resolve(value: String, mediaId: Int, episode: Int, audio: String, server: String): AniWaveCxOptions {
-        if (!withoutCredentials(value)) return AniWaveCxOptions()
-        val url = value.toHttpUrlOrNull() ?: return AniWaveCxOptions()
+        fun invalid() = AniWaveCxOptions(failures = listOf(AniWaveFailure.at(AniWaveStage.FRAME, value, AniWaveProblem.INVALID)))
+        if (!withoutCredentials(value)) return invalid()
+        val url = value.toHttpUrlOrNull() ?: return invalid()
         if (!url.isHttps || url.host != "strm.cx" || url.port != 443 ||
             url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null ||
             url.encodedPath != "/stream/anilist/$mediaId/$episode/$audio"
-        ) return AniWaveCxOptions()
+        ) return invalid()
         return try {
-            val doc = Jsoup.parse(get(url.toString()), url.toString())
-            val config = doc.select("script#strmcx-stream").singleOrNull()?.data() ?: return AniWaveCxOptions()
-            val data = mapper.readTree(config) ?: return AniWaveCxOptions()
+            val html = aniWaveFetch(AniWaveStage.FRAME, value) { get(url.toString()) }
+            val doc = Jsoup.parse(html, url.toString())
+            val config = doc.select("script#strmcx-stream").singleOrNull()?.data() ?: return invalid()
+            val data = mapper.readTree(config) ?: return invalid()
             if (data.path("src_type").asText() != "application/x-mpegurl" || !data.path("tracks").isArray) {
-                return AniWaveCxOptions()
+                return invalid()
             }
-            val source = mediaUrl(data.path("src").asText()) ?: return AniWaveCxOptions()
+            val source = mediaUrl(data.path("src").asText()) ?: return invalid()
             val headers = mapOf(
                 "User-Agent" to ANIWAVE_BROWSER_USER_AGENT,
                 "Origin" to "https://strm.cx",
@@ -40,8 +42,10 @@ internal class AniWaveFramePlayback(private val get: suspend (String) -> String)
             }.distinctBy { it.url }
             AniWaveCxOptions(listOf(AniWaveCxStream(source, server, "Auto",
                 headers = headers, referer = "https://strm.cx/")), tracks)
+        } catch (error: AniWaveRequestException) {
+            AniWaveCxOptions(failures = listOf(error.failure))
         } catch (_: IOException) {
-            AniWaveCxOptions()
+            invalid()
         }
     }
 

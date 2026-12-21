@@ -28,11 +28,11 @@ internal class AniWaveDubMatch(
         val label = titleLabel(title)?.takeIf { it.dubbed == null } ?: return null
         val known = knownCatalog.filter { sameSeries(label.title, year, it, format) }.distinctBy { it.id }.singleOrNull()
         if (known != null) {
-            verifiedDetail(known.id, known.url, label.title, year, format = format)?.let { return it }
+            verifiedDetail(known.id, known.url, label.title, year, format = format, reportFailure = true)?.let { return it }
         }
         val candidate = search(label.title).filter { sameSeries(label.title, year, it, format) }
             .distinctBy { it.id }.singleOrNull() ?: return null
-        return verifiedDetail(candidate.id, candidate.url, label.title, year, format = format)
+        return verifiedDetail(candidate.id, candidate.url, label.title, year, format = format, reportFailure = true)
     }
 
     fun catalogEpisodes(numbers: Set<Int>, matched: AniWaveCxDetail): List<AniWaveCxEpisode> =
@@ -80,12 +80,15 @@ internal class AniWaveDubMatch(
     }
 
     private suspend fun verifiedDetail(
-        id: Int, url: String, title: String, year: Int?, premiereYear: Int? = null, format: String = "TV",
+        id: Int, url: String, title: String, year: Int?, premiereYear: Int? = null, format: String = "TV", reportFailure: Boolean = false,
     ): AniWaveCxDetail? {
         val record = try {
             detail(url)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (error: AniWaveRequestException) {
+            if (reportFailure) throw error
+            null
         } catch (_: Exception) {
             null
         } ?: return null

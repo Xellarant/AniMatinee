@@ -126,6 +126,8 @@ class AniWaveCxPlaybackTest {
         val result = resolver.resolve(21, 1, true, "Example", malId = 500)
         assertEquals(listOf("Byse", "MyCloud"), result.streams.map { it.server })
         assertEquals(listOf("English", "French"), result.subtitles.map { it.language })
+        assertTrue(result.failures.any { it.stage == AniWaveStage.PLAYER && it.problem == AniWaveProblem.CONNECTION })
+        assertTrue(result.failures.any { it.stage == AniWaveStage.FRAME })
     }
 
     @Test fun defaultFrameStillTriesAdvertisedNativePlayer() = runBlocking {
@@ -146,7 +148,9 @@ class AniWaveCxPlaybackTest {
             byteArrayOf(0x3a, 0x7f), ByteArray(270_000),
         )) {
             val resolver = AniWaveCxPlayback { reply + server("by", "Byse") + source(video) + caption(captions) }
-            assertEquals(AniWaveCxOptions(), resolver.resolve(21, 1, true, "Example"))
+            val result = resolver.resolve(21, 1, true, "Example")
+            assertTrue(result.streams.isEmpty())
+            assertTrue(result.failures.isNotEmpty())
         }
         assertEquals(AniWaveCxOptions(), AniWaveCxPlayback { error("Invalid episode sent") }.resolve(21, 0, true, ""))
     }

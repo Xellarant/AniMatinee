@@ -2,6 +2,8 @@
 
 ## Findings
 
+**Published baseline: Dev v169**, built from `d2abb1f36c1da66c683a47d67fcde638ff6318d8` on `master`. [Actions run #169](https://github.com/Xellarant/AniMatinee/actions/runs/50708876265) passed both build and publication; the [AniWave v169 release](https://github.com/Xellarant/AniMatinee/releases/tag/AniWave-v169) is available through **anmdev**. Google TV retesting remains pending. The expanded matrix and failure diagnostics described below are subsequent checkout changes, not part of v169.
+
 The current catalog origin is **AniWave.cx**, with **AniWave.bz** accepted as a URL alias. A public GET to `https://aniwave.bz/watch/one-piece-21/ep-1` returned HTTP 200 with the One Piece episode title. Home shelves and ordinary text search now use `.cx`; `.si` is retained only for legacy URL handling. The older `.si` observations below describe previous investigations.
 
 ## Normal protobuf playback probe
@@ -14,7 +16,7 @@ The resolver now accepts this specific, identity-checked frame route, reads its 
 
 The initial CDN 403 response was a plain nginx HTML error page. A controlled comparison of the same fresh manifest URL returned **403 without Origin** and **200 with `Origin: https://strm.cx`**, matching the browser's cross-origin media element. The English subtitle then returned **200** and contained ASS text despite its `.jpeg` filename. No cookies were set by the frame or needed for these media requests. The fix preserves the normal request context; it does not modify delivery tokens.
 
-Verification now includes actual browser playback advancing from 9.98 to 23.22 seconds with no media error, native decoding of **150 frames over 5.005 seconds** with exit code 0, and an opt-in test through the production provider: a `.stream` bookmark opens the verified `.cx` title, resolves playback, loads HLS master and media playlists, reads a video segment and fetches English captions. The native check consumed a published MPEG-TS segment in memory and saved no media files. Google TV device playback remains untested for this change. These changes have not been promoted to Dev or Stable.
+Verification for the v169 playback fix includes actual browser playback advancing from 9.98 to 23.22 seconds with no media error, native decoding of **150 frames over 5.005 seconds** with exit code 0, and an opt-in test through the production provider: a `.stream` bookmark opens the verified `.cx` title, resolves playback, loads HLS master and media playlists, reads a video segment and fetches English captions. The native check consumed a published MPEG-TS segment in memory and saved no media files. These changes are published in **Dev v169**; Google TV verification and Stable promotion remain outstanding.
 
 ## Earlier .si observations
 
@@ -47,7 +49,7 @@ Anonymous GET requests on December 20, 2026 returned HTTP 200 for `/home`, `/sea
 
 The provider now accepts `.stream` title and numbered episode URLs through public metadata matching. A single `.cx` catalog candidate and its fresh detail response must agree on title identity, release year and format. Known classics and One Piece can use their verified catalog identities without autocomplete, which returned HTTP 429 during this check. A known ID never replaces the live detail and episode checks. Only unambiguous episode numbers present in both catalogs are offered; recap and special records are excluded. The requested dub/sub edition is preserved. Missing metadata, conflicting years, multiple candidate IDs or an unavailable matching episode produce an availability error. Generated playback bookmarks use the verified `.cx` catalog entry.
 
-This route reads the public title page and the existing `.cx` catalog endpoints. It does not request `.stream` player iframes or scripts, decode their sources, or use the AES helper. Direct `.stream` playback remains unsupported. Earlier investigation stopped at a player with cryptographic decoding and challenge handling; no extractor or protection bypass has been developed.
+This route reads the public title page and the existing `.cx` catalog endpoints. Supported `.stream` bookmarks play through the verified `.cx` catalog match and its public HLS configuration; they depend on both catalogs being reachable. The `.stream` site's own player is not used.
 
 Equivalent HTTPS URL spelling is normalized before routing: host and scheme casing, explicit port 443, and a trailing slash on `.cx`, `.bz` and `.stream` watch URLs. `.bz` canonicalizes to `.cx`; `.si` and `.stream` keep their separate catalog identities. Local audio/bookmark fragments are preserved. Credentials, other ports, queries, unrelated domains and paths that would change through dot-segment normalization are rejected.
 
@@ -55,9 +57,35 @@ AniWave title or episode URLs can also be pasted into search. Supported `.si` li
 
 Regression fixtures cover canonical URL variants, malformed links, metadata and episode identity checks, ambiguous candidates, release-year and format conflicts, pasted-URL search and preservation of the requested audio edition. These tests do not establish live cross-catalog playback or Google TV behavior. Home shelves and ordinary text search now use `.cx`; `.stream` URLs retain the public metadata route described above.
 
-The complete AniWave module run, with live playback enabled, passed **110 tests** with no failures or errors. The optional nightly home-page probe was skipped. The build also produced the CloudStream plugin package. Ordinary CI skips the explicit live-playback test unless `ANIMATINEE_PLAYBACK_LIVE=1` is set.
+For v169, the complete AniWave module run, with live playback enabled, passed **110 tests** with no failures or errors. The optional nightly home-page probe was skipped. The build also produced the CloudStream plugin package. Ordinary CI skips the explicit live-playback test unless `ANIMATINEE_PLAYBACK_LIVE=1` is set.
 
-To reproduce the live provider check on Windows, set `ANIMATINEE_PLAYBACK_LIVE=1` for the command and run `gradlew.bat -PaniMatineeModules=AniWave :AniWave:testDebugUnitTest --tests org.animatinee.aniwave.AniWaveLivePlaybackTest --no-daemon`. This workstation's Java verification also used its existing Windows trusted root store through process-local `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE`; certificate and hostname validation remained enabled, and no trust-store or system setting was changed.
+To reproduce the live provider check on Windows, set `ANIMATINEE_PLAYBACK_LIVE=1` for the command and run `gradlew.bat -PaniMatineeModules=AniWave :AniWave:testDebugUnitTest --tests org.animatinee.aniwave.AniWaveLivePlaybackTest --no-daemon --rerun`. This workstation's Java verification also used its existing Windows trusted root store through process-local `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE`; certificate and hostname validation remained enabled, and no trust-store or system setting was changed.
+
+## Expanded live checks and failure diagnostics
+
+The post-v169 checkout expands the opt-in test into five independent cases:
+
+| Entry path | Title / episode | Audio |
+| --- | --- | --- |
+| `.stream` title bookmark to generated playback bookmark | One Piece 1 | Sub |
+| Saved `.stream` episode bookmark passed directly to playback | One Piece 2 | Dub |
+| `.bz` URL alias, canonicalized to `.cx` | One Piece 2 | Sub |
+| `.cx` classic | Death Note 1 | Sub |
+| `.cx` season | Solo Leveling season 2, episode 1 | Dub |
+
+Each case checks title/episode loading, preservation of the requested audio label and media headers, HLS master/media playlists, TS/fMP4 signatures in the first video segment, a later segment using a normal byte-range request, and captions when supplied. A 206 response must carry the matching Content-Range; a server may instead return 200. Subbed cases require English captions; dubs may have no captions. Only small media prefixes are read, and no media files are saved. A successful HTTP prefix read is not a decode, a full-episode continuity test or a Google TV seeking/resume test.
+
+The expanded local run completed **126 tests: 124 passed, one failed live check and one skipped home-page probe**. All **120 local fixture/contract regressions**, including **11 diagnostic tests**, passed. Both `.stream` cases, the `.bz` case and Solo Leveling's dub passed their live checks. Death Note resolved a player but its playlist request failed at `brook.birchbeaconcoast.top`. A separate normal HEAD request to that hostname returned HTTP 403 with `server: Avast WebShield [malicious URL blocked]`, identifying a local endpoint-security block. No security setting was changed. This result does not establish whether the same source works on Google TV or the scheduled Linux runner; retain the case and retest there.
+
+A separate ordinary test run completed successfully: **120 passed, six opt-in checks skipped**, with no failures or errors. The module package was also built successfully.
+
+The separate **AniWave live playback** workflow runs this matrix daily at 09:47 UTC and on manual dispatch from the default branch once these changes are merged. It uploads JUnit results for seven days. Site availability failures fail this live job without becoming a requirement for ordinary build/publication CI. The existing **Provider health** workflow retains its separate home-page checks and issue reporting.
+
+Provider failures distinguish the **catalog**, **watch page**, **player API** and **player frame** stages. Diagnostics use fixed reason labels, the parsed hostname and HTTP status when available. They exclude paths, queries, credentials, request headers, response bodies and unsanitized exception causes. DNS lookup failures, TLS failures, timeouts and other connection errors are distinguished by exception type. An API outage is reported as a request failure instead of being mislabeled as a missing English dub. Invalid replies, mismatched episode/audio, explicit unavailability and unsupported sources have separate reasons. Successful server or audio alternatives remain usable, and failures belong to the current resolution only.
+
+Example: `AniWave player API: request rejected (aniwave.cx; HTTP 503).`
+
+The live probes also identify **HLS playlist**, **video segment** and **subtitle** HTTP failures, including CDN 403s. During device playback those requests belong to CloudStream's player after links have been handed over; the provider cannot report their later status. ADB/logcat may be useful if the pending Google TV retest fails at that stage. Local diagnostic regressions cover redaction, stage/status preservation, cancellation, reply classification and successful alternatives.
 
 ## Verification scope
 

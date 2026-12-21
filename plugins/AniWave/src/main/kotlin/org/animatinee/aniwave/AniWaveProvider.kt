@@ -77,6 +77,24 @@ private suspend fun <T> available(block: suspend () -> T): T? = try {
     null
 }
 
+private suspend fun <T> catalogDiagnostics(block: suspend () -> T): T = try {
+    block()
+} catch (error: AniWaveRequestException) {
+    throw ErrorLoadingException(error.failure.message)
+} catch (_: IOException) {
+    throw ErrorLoadingException(AniWaveFailure.at(AniWaveStage.CATALOG, CX_ORIGIN, AniWaveProblem.INVALID).message)
+}
+
+private suspend fun <T> catalogAvailable(block: suspend () -> T): T? = try {
+    block()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: AniWaveRequestException) {
+    throw error
+} catch (_: Exception) {
+    null
+}
+
 internal class AniWaveProvider(
     private val get: suspend (String) -> String,
     postJson: suspend (String, String) -> String,
@@ -133,17 +151,20 @@ internal class AniWaveProvider(
         }
     }
 
-    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse =
+        catalogDiagnostics { loadHomePage(page, request) }
+
+    private suspend fun loadHomePage(page: Int, request: MainPageRequest): HomePageResponse {
         val cxShelf = AniWaveCxShelf.entries.firstOrNull { it.data == request.data }
         if (cxShelf != null) {
-            val result = available { cx.home(page, cxShelf) }
+            val result = catalogAvailable { cx.home(page, cxShelf) }
                 ?: return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
             if (result.cards.isEmpty()) return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
             return newHomePageResponse(request, result.cards.map { cxCard(it, dubOnly = cxShelf == AniWaveCxShelf.DUBBED) }, hasNext = result.hasNext)
         }
         val shelf = AniWaveShelf.entries.firstOrNull { it.data == request.data }
             ?: throw ErrorLoadingException("This AniWave category is unavailable.")
-        val result = available { catalog.home(page, shelf) }
+        val result = catalogAvailable { catalog.home(page, shelf) }
             ?: return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
         if (page == 1 && result.cards.isEmpty()) {
             return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
@@ -151,12 +172,21 @@ internal class AniWaveProvider(
         return newHomePageResponse(request, result.cards.map(::card), hasNext = result.hasNext)
     }
 
-    override suspend fun search(query: String): List<SearchResponse> {
+    override suspend fun search(query: String): List<SearchResponse> = catalogDiagnostics { searchCatalog(query) }
+
+    private suspend fun searchCatalog(query: String): List<SearchResponse> {
         val term = query.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
         if (term.toHttpUrlOrNull() != null) return searchUrl(term)
-        val newer = available { cx.search(term) }
+        var failure: AniWaveFailure? = null
+        val newer = available {
+            try { cx.search(term) } catch (error: AniWaveRequestException) {
+                failure = error.failure
+                null
+            }
+        }
         val classics = cx.classics.filter { card -> card.aliases.any { it.contains(term, ignoreCase = true) } }
-        if (newer == null && classics.isEmpty()) throw ErrorLoadingException("Unable to search the AniWave catalog.")
+        if (newer == null && classics.isEmpty()) throw ErrorLoadingException(
+            failure?.message ?: "Unable to search the AniWave catalog.")
         return (newer.orEmpty() + classics).distinctBy { it.id }.map { cxCard(it, false) }
     }
 
@@ -184,7 +214,9 @@ internal class AniWaveProvider(
         return listOf(card(detail.card))
     }
 
-    override suspend fun load(url: String): LoadResponse {
+    override suspend fun load(url: String): LoadResponse = catalogDiagnostics { loadTitle(url) }
+
+    private suspend fun loadTitle(url: String): LoadResponse {
         val canonical = aniWaveUrl(url)?.toString() ?: throw ErrorLoadingException("This AniWave URL is unavailable.")
         cxWatch(canonical)?.let { watch ->
             val detail = cx.detail(canonical.substringBefore('#')) ?: throw ErrorLoadingException("This AniWave.cx title is unavailable.")
@@ -292,20 +324,21 @@ internal class AniWaveProvider(
     ): Boolean {
         if (isCasting) return false
         val canonical = aniWaveUrl(data)?.toString() ?: return false
+        val failures = mutableListOf<AniWaveFailure>()
         streamWatch(canonical)?.let { watch ->
             val number = watch.number ?: return false
             val matched = streamMatch(watch)
             val edition = CxEdition.entries.single { it.key == watch.edition }
-            if (loadCxLinks(CxWatch(matched.card.id, number, matched.card.title, edition), subtitleCallback, callback)) return true
-            throw ErrorLoadingException("No supported player is available for this AniWave episode.")
+            if (loadCxLinks(CxWatch(matched.card.id, number, matched.card.title, edition), subtitleCallback, callback, failures)) return true
+            throw ErrorLoadingException(aniWaveFailureMessage(failures, "No supported player is available for this AniWave episode."))
         }
         cxWatch(canonical)?.let { watch ->
-            if (loadCxLinks(watch, subtitleCallback, callback)) return true
-            throw ErrorLoadingException(when (watch.edition) {
+            if (loadCxLinks(watch, subtitleCallback, callback, failures)) return true
+            throw ErrorLoadingException(aniWaveFailureMessage(failures, when (watch.edition) {
                 CxEdition.DUB -> "No English dub is available for this episode."
                 CxEdition.SUB -> "No subbed player is available for this episode."
                 CxEdition.ALL -> "No supported player is available for this episode."
-            })
+            }))
         }
         val url = canonical.toHttpUrlOrNull() ?: return false
         if (!url.isHttps || url.host != "aniwave.si" || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty()) return false
@@ -336,23 +369,23 @@ internal class AniWaveProvider(
                 primaryPage to streams
             }
             val cxWatch = secondary ?: parent?.let { available { oldMatch(original, it) } }
-            val hasCx = cxWatch != null && loadCxLinks(cxWatch, emitCaption, emitLink)
+            val hasCx = cxWatch != null && loadCxLinks(cxWatch, emitCaption, emitLink, failures)
             val (primaryPage, streams) = legacyRequest.await()
             if (!publishPrimaryWhenReady) emitLegacy(streams, emitLink)
             if (streams.isEmpty() && !hasCx) {
                 val hosts = primaryPage?.let(playback::unsupportedPlayerHosts).orEmpty()
                 throw ErrorLoadingException(if (hosts.isNotEmpty()) {
                     "This AniWave episode uses unsupported player hosts: ${hosts.joinToString(", ")}. No supported backup was found."
-                } else "No supported guest player is available for this AniWave episode.")
+                } else aniWaveFailureMessage(failures, "No supported guest player is available for this AniWave episode."))
             }
             true
         }
     }
 
     private suspend fun streamMatch(watch: AniWaveStreamWatch): AniWaveCxDetail {
-        val title = available { streamCatalog.detail(watch) }
+        val title = catalogDiagnostics { catalogAvailable { streamCatalog.detail(watch) } }
             ?: throw ErrorLoadingException("This AniWave title is unavailable.")
-        val matched = available { match.catalogTitle(title.title, title.year, title.format) }
+        val matched = catalogDiagnostics { catalogAvailable { match.catalogTitle(title.title, title.year, title.format) } }
             ?: throw ErrorLoadingException("No supported playback was found for this AniWave title.")
         val episodes = match.catalogEpisodes(title.episodes, matched)
         if (episodes.isEmpty() || (watch.number != null && episodes.none { it.number == watch.number })) {
@@ -381,17 +414,31 @@ internal class AniWaveProvider(
         return CxWatch(matched.card.id, sameEpisode.number, matched.card.title, CxEdition.single(parent.dubbed))
     }
 
-    private suspend fun loadCxLinks(watch: CxWatch, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+    private suspend fun loadCxLinks(
+        watch: CxWatch, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit,
+        failures: MutableList<AniWaveFailure>,
+    ): Boolean {
         val options = coroutineScope {
             val requests = watch.edition.audioChoices.map { dub ->
-                async { dub to available { resolveCx(watch.id, watch.number, dub, watch.title, null) } }
+                async {
+                    dub to try {
+                        aniWaveFetch(AniWaveStage.PLAYER, CX_ORIGIN) { resolveCx(watch.id, watch.number, dub, watch.title, null) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: AniWaveRequestException) {
+                        AniWaveCxOptions(failures = listOf(error.failure))
+                    } catch (_: Exception) {
+                        AniWaveCxOptions(failures = listOf(AniWaveFailure.at(AniWaveStage.PLAYER, CX_ORIGIN, AniWaveProblem.INVALID)))
+                    }
+                }
             }
             requests.map { it.await() }
         }
         val streams = mutableSetOf<String>()
         val captions = linkedMapOf<String, Pair<AniWaveCxSubtitle, String>>()
         for ((dub, option) in options) {
-            if (option == null || option.streams.isEmpty()) continue
+            failures += option.failures
+            if (option.streams.isEmpty()) continue
             val edition = if (dub) "English dub" else "Subbed"
             for (stream in option.streams) {
                 if (!streams.add(stream.url)) continue
@@ -428,12 +475,12 @@ private suspend fun aniWaveGuestJson(url: String, body: String): String = guestT
 
 internal suspend fun aniWaveGuestPage(url: String): String = guestText(Request.Builder().url(url))
 
-private suspend fun guestText(builder: Request.Builder): String = try {
+private suspend fun guestText(builder: Request.Builder): String {
     val request = builder.header("User-Agent", GUEST_USER_AGENT).build()
-    guestHttp.newCall(request).readGuestBody { response ->
-        if (!response.isSuccessful) throw ErrorLoadingException("AniWave returned HTTP ${response.code}.")
-        response.body.string()
+    return aniWaveFetch(AniWaveStage.CATALOG, request.url.toString()) {
+        guestHttp.newCall(request).readGuestBody { response ->
+            response.requireAniWaveSuccess(AniWaveStage.CATALOG)
+            response.body.string()
+        }
     }
-} catch (error: IOException) {
-    throw ErrorLoadingException("Unable to reach the AniWave catalog or player.").apply { initCause(error) }
 }
