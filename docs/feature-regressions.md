@@ -35,3 +35,5 @@ Use `gradlew.bat` on Windows. No live-check environment flags are needed.
 ## Verification
 
 All six focused checks passed: the shared contract for each of the three modules and the three AniWave journeys. A temporary local removal of the Erotica registration made the packaged contract fail with `AniWave lost or duplicated established shelf EROTICA (Erotica)`. The provider source was then restored byte-for-byte and all six checks passed again. The simulated removal is not part of the committed change.
+
+[GitHub build #177](https://github.com/Xellarant/AniMatinee/actions/runs/50818129370) passed the full module tests, including the new contracts. The old AniWave shelf-count assertion is no longer a fixed total; the required inventory and distinct category journeys protect existing shelves while allowing additions.

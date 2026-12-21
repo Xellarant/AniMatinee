@@ -61,7 +61,7 @@ class AniWaveProviderTest {
         assertEquals("https://aniwave.cx", provider.mainUrl)
         assertEquals("English Dubbed", sections.first().name)
         assertEquals("DUBBED", sections.first().data)
-        assertEquals(6, sections.size)
+        // Required membership is checked independently by EstablishedFeaturesTest; additions may grow this list.
         assertTrue(sections.any { it.name == "Ecchi" && it.data == "ECCHI" })
         assertTrue(sections.any { it.name == "Erotica" && it.data == "EROTICA" })
         assertEquals(sections.size, sections.distinctBy { it.data }.size)
