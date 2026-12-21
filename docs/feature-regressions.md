@@ -1,0 +1,37 @@
+# Established feature regression contract
+
+The shared [EstablishedFeaturesTest](../tests/contract/kotlin/org/animatinee/checks/EstablishedFeaturesTest.kt) loads the real plugin registration path from the generated package manifest. It checks an explicit inventory that is independent of production enums, shelf lists and provider constructors.
+
+| Module | Required providers | Required home categories |
+| --- | --- | --- |
+| AniWave | AniWave | English Dubbed, Anime Classics, Trending on AniWave.cx, Recently Subbed on AniWave.cx, Ecchi, Erotica |
+| PlutoTV | Pluto TV | On demand |
+| Cineverse | RetroCrush and Midnight Pulp | Catalog preview (website playback), for each brand |
+
+The contract also preserves English metadata, home-page support and each provider's established content types. It detects missing/duplicate providers and missing/duplicate or renamed required shelves, including changes to their saved data keys. Required entries are a minimum; additional providers, categories and content types do not fail the contract. New production modules need an explicit baseline; only the disposable CI SmokeProvider is exempt.
+
+The independent [AniWaveEstablishedBehaviorTest](../plugins/AniWave/src/test/kotlin/org/animatinee/aniwave/AniWaveEstablishedBehaviorTest.kt) exercises user journeys with offline fixtures:
+
+- Select advertised shelves and reach the correct, distinct catalogs, including both pages of Ecchi and Erotica.
+- Open an English Dubbed shelf result, retain its title plot and episode previews, select the correct episode/audio, and receive video and English-caption callbacks with the required headers.
+- Browse the established classics and search their aliases while catalog/search requests are unavailable.
+
+These checks complement the existing URL/bookmark, edition matching, mirror/session, subtitle, description and unavailable-player regressions. They use injected fixture transports and need no external service. The separate live workflow checks current service availability and delivery; Google TV still verifies the actual UI, decoding, seeking/resume and subtitle rendering.
+
+## Making changes
+
+Keep the required inventory independent of the implementation. Do not regenerate it from the current shelf enum or replace required membership with a shelf-count assertion: those patterns can approve the same accidental deletion in both code and tests. An intentional removal or rename should explicitly change the contract and document the product reason in its review. Additions should retain the established entries.
+
+Normal build CI runs these tests before publication. `scripts/releases.py` already detects changes under `tests/contract/` and runs the tests for all existing modules; module-specific test changes exercise their module even when the production binary fingerprint is unchanged. A test-only commit publishes no replacement binary: the current runtime build remains available in Dev.
+
+Run the shared contracts and AniWave journeys locally with Java/Android SDK prerequisites installed:
+
+```sh
+./gradlew :AniWave:testDebugUnitTest --tests org.animatinee.checks.EstablishedFeaturesTest --tests org.animatinee.aniwave.AniWaveEstablishedBehaviorTest :Cineverse:testDebugUnitTest --tests org.animatinee.checks.EstablishedFeaturesTest :PlutoTV:testDebugUnitTest --tests org.animatinee.checks.EstablishedFeaturesTest --no-daemon --rerun
+```
+
+Use `gradlew.bat` on Windows. No live-check environment flags are needed.
+
+## Verification
+
+All six focused checks passed: the shared contract for each of the three modules and the three AniWave journeys. A temporary local removal of the Erotica registration made the packaged contract fail with `AniWave lost or duplicated established shelf EROTICA (Erotica)`. The provider source was then restored byte-for-byte and all six checks passed again. The simulated removal is not part of the committed change.
