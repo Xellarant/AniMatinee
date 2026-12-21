@@ -2,9 +2,11 @@
 
 ## Findings
 
-**Published baseline: Dev v169**, built from `d2abb1f36c1da66c683a47d67fcde638ff6318d8` on `master`. [Actions run #169](https://github.com/Xellarant/AniMatinee/actions/runs/50708876265) passed both build and publication; the [AniWave v169 release](https://github.com/Xellarant/AniMatinee/releases/tag/AniWave-v169) is available through **anmdev**. Google TV retesting remains pending. The expanded matrix and failure diagnostics described below are subsequent checkout changes, not part of v169.
+**Current published build: Dev v176**, built from `ed9d3f2ab39a43067acab87d1d6eae6b785396ca`. [Actions run #176](https://github.com/Xellarant/AniMatinee/actions/runs/50816040054) passed build and publication. The [AniWave v176 release](https://github.com/Xellarant/AniMatinee/releases/tag/AniWave-v176) includes the mirror fallback, title-description improvements and restored genre shelves. Google TV retesting of those changes remains pending.
 
-The current catalog origin is **AniWave.cx**, with **AniWave.bz** accepted as a URL alias. A public GET to `https://aniwave.bz/watch/one-piece-21/ep-1` returned HTTP 200 with the One Piece episode title. Home shelves and ordinary text search now use `.cx`; `.si` is retained only for legacy URL handling. The older `.si` observations below describe previous investigations.
+**Historical playback baseline: Dev v169**, built from `d2abb1f36c1da66c683a47d67fcde638ff6318d8`. [Actions run #169](https://github.com/Xellarant/AniMatinee/actions/runs/50708876265) and the [v169 release](https://github.com/Xellarant/AniMatinee/releases/tag/AniWave-v169) record the original playback/header fix. Later sections describe the subsequent changes included in v176; they are no longer unpublished checkout work.
+
+The canonical catalog origin is **AniWave.cx**, with **AniWave.bz** accepted as a URL alias and transport fallback. A public GET to `https://aniwave.bz/watch/one-piece-21/ep-1` returned HTTP 200 with the One Piece episode title. The four core home shelves and ordinary text search use this catalog; `.si` supplies the restored Ecchi/Erotica rows and legacy URL handling. The older `.si` observations below describe previous investigations.
 
 ## Normal protobuf playback probe
 
@@ -55,7 +57,7 @@ Equivalent HTTPS URL spelling is normalized before routing: host and scheme casi
 
 AniWave title or episode URLs can also be pasted into search. Supported `.si` links resolve their own title; `.cx` and verified `.stream` links return the `.cx` title with the requested audio edition preserved. Foreign and malformed URLs are rejected before any catalog request.
 
-Regression fixtures cover canonical URL variants, malformed links, metadata and episode identity checks, ambiguous candidates, release-year and format conflicts, pasted-URL search and preservation of the requested audio edition. These tests do not establish live cross-catalog playback or Google TV behavior. Home shelves and ordinary text search now use `.cx`; `.stream` URLs retain the public metadata route described above.
+Regression fixtures cover canonical URL variants, malformed links, metadata and episode identity checks, ambiguous candidates, release-year and format conflicts, pasted-URL search and preservation of the requested audio edition. These tests do not establish live cross-catalog playback or Google TV behavior. The four core home shelves and ordinary text search use `.cx`; the restored Ecchi/Erotica shelves use `.si`. `.stream` URLs retain the public metadata route described above.
 
 For v169, the complete AniWave module run, with live playback enabled, passed **110 tests** with no failures or errors. The optional nightly home-page probe was skipped. The build also produced the CloudStream plugin package. Ordinary CI skips the explicit live-playback test unless `ANIMATINEE_PLAYBACK_LIVE=1` is set.
 
@@ -63,7 +65,7 @@ To reproduce the live provider check on Windows, set `ANIMATINEE_PLAYBACK_LIVE=1
 
 ## Expanded live checks and failure diagnostics
 
-The post-v169 checkout expands the opt-in test into five independent cases:
+The matrix introduced after v169, and included in Dev v176, covers five independent cases:
 
 | Entry path | Title / episode | Audio |
 | --- | --- | --- |
@@ -79,7 +81,7 @@ The expanded local run completed **126 tests: 124 passed, one failed live check 
 
 A separate ordinary test run completed successfully: **120 passed, six opt-in checks skipped**, with no failures or errors. The module package was also built successfully.
 
-The separate **AniWave live playback** workflow runs this matrix daily at 09:47 UTC and on manual dispatch from the default branch once these changes are merged. It uploads JUnit results for seven days. Site availability failures fail this live job without becoming a requirement for ordinary build/publication CI. The existing **Provider health** workflow retains its separate home-page checks and issue reporting.
+The separate **AniWave live playback** workflow runs this matrix daily at 09:47 UTC and on manual dispatch from the default branch or a feature branch. It uploads JUnit results for seven days. Site availability failures fail this live job without becoming a requirement for ordinary build/publication CI. The existing **Provider health** workflow retains its separate home-page checks and issue reporting.
 
 Provider failures distinguish the **catalog**, **watch page**, **player API** and **player frame** stages. Diagnostics use fixed reason labels, the parsed hostname and HTTP status when available. They exclude paths, queries, credentials, request headers, response bodies and unsanitized exception causes. DNS lookup failures, TLS failures, timeouts and other connection errors are distinguished by exception type. An API outage is reported as a request failure instead of being mislabeled as a missing English dub. Invalid replies, mismatched episode/audio, explicit unavailability and unsupported sources have separate reasons. Successful server or audio alternatives remain usable, and failures belong to the current resolution only.
 

@@ -27,6 +27,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Test release tooling
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Check local documentation links and anchors
+        run: python3 scripts/check_references.py
       - name: Exercise real plugin build, signing and promotion in a disposable repository
         run: python3 scripts/release_smoke.py --artifacts "$RUNNER_TEMP/fixture-artifacts"
       - name: Upload verified fixture for review
