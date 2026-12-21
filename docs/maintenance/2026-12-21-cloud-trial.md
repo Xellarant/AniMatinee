@@ -30,7 +30,7 @@ The Python comparison returned HTTP 200 for both catalog hosts through the norma
 
 The PowerShell VOD report recorded a completed US guest session. Startup, categories, search, items and seasons each returned HTTP 200. Both the film and episode returned HTTP 200 for master and media playlists. All nine curl exits were zero. No keys or segments were requested from Pluto.
 
-## 6 · Links and packages — PASS · GitHub verification pending
+## 6 · Links and packages — PASS · GitHub access — PASS
 
 All 27 distinct HTTP destinations in 29 Markdown links returned 200, as did six documented catalog examples. Both install descriptors matched source and both indexes loaded. Stable was empty. Each Dev package and its build.json returned 200. The versioned paths, metadata, byte counts and SHA-256 hashes matched the index.
 
@@ -40,8 +40,12 @@ All 27 distinct HTTP destinations in 29 Markdown links returned 200, as did six 
 | Cineverse | 147 | 41991 |
 | PlutoTV | 139 | 62191 |
 
-The report branch exercises push CI. Its own run and manual dispatch evidence must be checked separately before cutover. No GitHub runner result is counted as a cloud test.
+[Report commit](https://github.com/Xellarant/AniMatinee/commit/87de7b17c054c416130d10d61d6570a50542bde2) passed [branch CI](https://github.com/Xellarant/AniMatinee/actions/runs/50877564711). The publish job skipped on the branch. The [manual AniWave dispatch](https://github.com/Xellarant/AniMatinee/actions/runs/50877604885) succeeded on the same commit. Actions read access confirmed both conclusions. The cloud CLI received HTTP 403 following the runner artifact redirect. The connector returned a file reference, but runner XML counts remain unverified. No GitHub runner result is counted as a cloud test.
 
-## 7 · Scope and handoff — migration blocked
+## 7 · Reporting and cleanup — PASS
 
-At the nine-minute checkpoint the trial had failed criterion 4. No provider changes, issue reconciliation, Stable promotion or independent AniWaves.stream player work. Device rendering, D-pad behavior, decoding, seeking, resume, subtitles and ADB remain untested here. Keep local maintenance enabled until a separate verified cutover.
+Criterion 4 failed on the cloud computer, including the catalog retry. No provider changes, issue reconciliation, Stable promotion or independent AniWaves.stream player work. Device rendering, D-pad behavior, decoding, seeking, resume, subtitles and ADB remain untested here. Keep local maintenance enabled until a separate verified cutover.
+
+Closed at 19:15:12 UTC after 0:12:26 elapsed. The temporary test source, helper scripts and generated build directories were removed. No active trial Java workers remained. Cloud evidence and the private identity record are retained in the private trial workspace.
+
+**FAIL overall.** The cloud metadata failure remains unresolved. No schedule was created, and the existing local job was untouched. Available personal scheduling controls expose no explicit computer binding or way to verify it.
