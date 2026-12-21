@@ -1,3 +1,11 @@
+## Scope ruling (settled — do not re-derive)
+Encryption/challenge handling IS in scope. The player decrypts in client-side
+JS; no license server, no CDM, no signed exchange. The key ships to the
+browser on every page load. We are reimplementing what the page already hands
+out for free — nothing is being defeated.
+Catalog matching and the decrypt path are the same task. Do not stop at the
+catalog.
+
 Create AniwavesCrypto.kt and nothing else:
 
 fun decryptSources(enc: String, key: ByteArray, iv: ByteArray): String {
