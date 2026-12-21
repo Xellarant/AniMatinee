@@ -5,6 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -91,5 +95,121 @@ class AniWaveDescriptionsTest {
         assertThrows(CancellationException::class.java) {
             runBlocking { AniWaveDescriptions("https://aniwave.cx") { _, _ -> throw CancellationException("closed") }.resolve(7, null) }
         }
+    }
+
+    @Test fun concurrentLoadsShareOneValidatedMetadataRequest() = runBlocking {
+        var calls = 0
+        val descriptions = AniWaveDescriptions("https://aniwave.cx") { _, _ ->
+            calls++
+            yield()
+            """{"data":{"Media":${record(7, "A validated synopsis.")}}}"""
+        }
+        val plots = coroutineScope { (1..12).map { async { descriptions.resolve(7, null) } }.awaitAll() }
+        assertEquals(List(12) { "A validated synopsis." }, plots)
+        assertEquals(1, calls)
+    }
+
+    @Test fun temporaryOutagesKeepRecentPlotsWithoutExtendingTheirMaximumAge() = runBlocking {
+        var now = 0L
+        var calls = 0
+        val descriptions = AniWaveDescriptions("https://aniwave.cx", clock = { now }) { _, _ ->
+            calls++
+            if (calls > 1) throw IOException("private token=secret")
+            """{"data":{"Media":${record(7, "A validated synopsis.")}}}"""
+        }
+        assertEquals("A validated synopsis.", descriptions.resolve(7, null))
+        now = 16 * 60_000L
+        assertEquals("A validated synopsis.", descriptions.resolve(7, null))
+        now++
+        assertEquals("A validated synopsis.", descriptions.resolve(7, null))
+        assertEquals(2, calls)
+        assertEquals(AniWaveStage.METADATA, descriptions.diagnostics().single().stage)
+        assertEquals(AniWaveProblem.CONNECTION, descriptions.diagnostics().single().problem)
+        now = 24 * 60 * 60_000L + 1
+        assertNull(descriptions.resolve(7, null))
+        assertEquals(3, calls)
+    }
+
+    @Test fun aColdRateLimitedLookupIsNotInventedOrRepeatedBeforeReset() = runBlocking {
+        var now = 0L
+        var calls = 0
+        val descriptions = AniWaveDescriptions("https://aniwave.cx", clock = { now }) { url, _ ->
+            calls++
+            if (now < 120_000) throw AniWaveRequestException(AniWaveFailure.at(
+                AniWaveStage.CATALOG, url, AniWaveProblem.HTTP, 429, retrySeconds = 120))
+            """{"data":{"Media":${record(7, "Recovered synopsis.")}}}"""
+        }
+        assertNull(descriptions.resolve(7, null))
+        now = 119_999
+        assertNull(descriptions.resolve(7, null))
+        assertEquals(1, calls)
+        now = 120_000
+        assertEquals("Recovered synopsis.", descriptions.resolve(7, null))
+        assertEquals(2, calls)
+        assertEquals(emptyList<AniWaveFailure>(), descriptions.diagnostics())
+    }
+
+    @Test fun identityMismatchCannotBeHiddenByAnOldPlotOrTheFailureCooldown() = runBlocking {
+        var now = 0L
+        var calls = 0
+        val descriptions = AniWaveDescriptions("https://aniwave.cx", clock = { now }) { _, _ ->
+            calls++
+            """{"data":{"Media":${record(if (calls == 1) 7 else 8, "A validated synopsis.")}}}"""
+        }
+        assertEquals("A validated synopsis.", descriptions.resolve(7, null))
+        now = 16 * 60_000L
+        assertNull(descriptions.resolve(7, null))
+        assertNull(descriptions.resolve(7, null))
+        assertEquals(2, calls)
+        assertEquals(AniWaveProblem.METADATA_ID, descriptions.diagnostics().single().problem)
+    }
+
+    @Test fun fallbackDiagnosticsKeepBothEndpointsButDiscardUntrustedResponseText() = runBlocking {
+        val proxy = AniWaveFailure.at(AniWaveStage.CATALOG, "https://aniwave.cx/api/anilist?token=secret",
+            AniWaveProblem.HTTP, 429, retrySeconds = 60)
+        val upstream = AniWaveFailure.at(AniWaveStage.CATALOG, "https://graphql.anilist.co/private",
+            AniWaveProblem.HTTP, 403, AniWaveResponseHint.HTML_ERROR)
+        val descriptions = AniWaveDescriptions("https://aniwave.cx") { _, _ ->
+            throw AniWaveRequestException(upstream, listOf(proxy))
+        }
+        assertNull(descriptions.resolve(7, null))
+        assertEquals(listOf(429, 403), descriptions.diagnostics().map { it.status })
+        org.junit.Assert.assertFalse(descriptions.diagnostics().joinToString { it.message }.contains("secret"))
+        org.junit.Assert.assertFalse(descriptions.diagnostics().joinToString { it.message }.contains("private"))
+    }
+
+    @Test fun cancellationDoesNotCreateANegativeCacheOrLeaveTheRequestLocked() = runBlocking {
+        var calls = 0
+        val descriptions = AniWaveDescriptions("https://aniwave.cx") { _, _ ->
+            calls++
+            if (calls == 1) throw CancellationException("cancelled")
+            """{"data":{"Media":${record(7, "Recovered synopsis.")}}}"""
+        }
+        try { descriptions.resolve(7, null); org.junit.Assert.fail("Expected cancellation") }
+        catch (_: CancellationException) { }
+        assertEquals("Recovered synopsis.", descriptions.resolve(7, null))
+        assertEquals(2, calls)
+    }
+
+    @Test fun aGraphqlErrorInAnHttpSuccessIsReportedWithoutUsingItsMessageAsPlot() = runBlocking {
+        val descriptions = AniWaveDescriptions("https://aniwave.cx") { _, _ ->
+            """{"data":null,"errors":[{"message":"temporarily disabled token=secret"}]}"""
+        }
+        assertNull(descriptions.resolve(7, null))
+        assertEquals(AniWaveResponseHint.SERVICE_DISABLED, descriptions.diagnostics().single().hint)
+        assertEquals(AniWaveProblem.METADATA_MISSING, descriptions.diagnostics().single().problem)
+        org.junit.Assert.assertFalse(descriptions.diagnostics().single().message.contains("secret"))
+    }
+
+    @Test fun aTemporaryGraphqlShutdownAlsoPreservesRecentValidatedText() = runBlocking {
+        var now = 0L
+        val descriptions = AniWaveDescriptions("https://aniwave.cx", clock = { now }) { _, _ ->
+            if (now == 0L) """{"data":{"Media":${record(7, "A validated synopsis.")}}}"""
+            else """{"data":null,"errors":[{"message":"The API has been temporarily disabled."}]}"""
+        }
+        assertEquals("A validated synopsis.", descriptions.resolve(7, null))
+        now = 16 * 60_000L
+        assertEquals("A validated synopsis.", descriptions.resolve(7, null))
+        assertEquals(AniWaveResponseHint.SERVICE_DISABLED, descriptions.diagnostics().single().hint)
     }
 }

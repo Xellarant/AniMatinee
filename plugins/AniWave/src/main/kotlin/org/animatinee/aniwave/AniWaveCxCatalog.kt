@@ -61,7 +61,8 @@ internal class AniWaveCxCatalog(
 ) {
     private val origin = URI(baseUrl.trimEnd('/'))
     private val mapper = ObjectMapper()
-    private val descriptions = AniWaveDescriptions(origin.toString(), postJson)
+    private val descriptions = AniWaveDescriptions(origin.toString(), postJson = postJson)
+    fun descriptionDiagnostics(): List<AniWaveFailure> = descriptions.diagnostics()
 
     // These cards stay browsable when the site's rotating widgets change or autocomplete is busy.
     // Episode metadata, audio options and playback still resolve live through each catalog ID.

@@ -133,6 +133,18 @@ Focused regression tests cover new and legacy details, metadata and audio editio
 
 The nightly health probe currently checks only whether the first home section contains a titled item. A passing run does not verify title loading, other shelves, search or playback.
 
+## Metadata cooldowns and independent live assertions
+
+The metadata client spaces requests to each supported origin by at least two seconds and serializes them. A 429 respects a numeric or HTTP-date `Retry-After`, or `X-RateLimit-Reset` when provided. A bounded default cooldown covers responses without timing. The established direct AniList fallback remains available after a proxy rate limit, server error or transport failure. An upstream denial is not automatically retried. A cooldown learned from a transport request on `.bz` also applies to its explicit metadata URL. Playback requests do not use this limiter. See [AniList's rate-limit guidance](https://docs.anilist.co/guide/rate-limiting).
+
+Concurrent description lookups share one request. Successful, exact-ID metadata stays fresh for 15 minutes; a recent validated record can remain usable during an outage for up to 24 hours from its original fetch. Failed lookups have a cooldown, cancellation releases the request gate, and successful recovery clears the failure. The caches are bounded and live only in memory. An identity mismatch or malformed reply cannot supply stale text, and a cold lookup never invents a description.
+
+Optional metadata failures retain both the proxy and upstream stages for diagnostics. Reports include parsed hostnames, HTTP codes, normalized retry duration and fixed response categories such as rate limiting, GraphQL errors, verification responses and HTML errors. Error classification reads at most an 8 KiB preview; raw response bodies, header values, cookies, delivery URLs and original exception messages are not retained. A reused failure is labeled **cooldown active** rather than presented as a new HTTP request. Metadata failures still leave title and episode loading usable.
+
+`AniWaveCatalogLiveTest` now has six independent tests: the three reported title descriptions, Ecchi, Erotica and distinct genre results. All original identity, plot-length, placeholder, nonempty-shelf and distinct-list assertions remain. Each title uses a fresh provider. The three shelf assertions share their two actual live archive responses to avoid duplicate requests. A description failure no longer prevents the genre assertions from running. Together with five playback cases and one JVM network comparison, the live workflow runs **12 checks**; earlier seven-check results above are historical evidence.
+
+Fixture regressions cover timing parsing, per-origin cooldowns, request pacing, simultaneous lookups, cancellation, stale expiry, wrong IDs, GraphQL errors, fallback diagnostics and redaction. A successful fixture or GitHub runner result does not establish that an unavailable cloud metadata endpoint has recovered; the published-cloud trial must report that result separately.
+
 ## Reproduce the public page checks
 
 These commands read catalog pages only. Do not include cookie values or signed media URLs in shared diagnostics.

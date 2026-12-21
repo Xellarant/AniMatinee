@@ -158,4 +158,17 @@ class AniWaveDiagnosticsTest {
         }
         assertEquals(upstream.message, failure.message)
     }
+
+    @Test fun searchFailuresPreserveBothMetadataEndpointsWithoutResponseSecrets() {
+        val proxy = AniWaveFailure.at(AniWaveStage.CATALOG, "https://aniwave.cx/api/anilist?token=secret",
+            AniWaveProblem.HTTP, 429)
+        val direct = AniWaveFailure.at(AniWaveStage.CATALOG, "https://graphql.anilist.co", AniWaveProblem.HTTP, 403)
+        val provider = AniWaveProvider({ error("No catalog GET") }, { _, _ ->
+            throw AniWaveRequestException(direct, listOf(proxy))
+        })
+        val error = assertThrows(ErrorLoadingException::class.java) { runBlocking { provider.search("unlisted title") } }
+        assertTrue(error.message.orEmpty().contains("aniwave.cx; HTTP 429"))
+        assertTrue(error.message.orEmpty().contains("graphql.anilist.co; HTTP 403"))
+        assertFalse(error.message.orEmpty().contains("secret"))
+    }
 }

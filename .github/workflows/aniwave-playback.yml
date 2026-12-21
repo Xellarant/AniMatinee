@@ -34,7 +34,7 @@ jobs:
           cache-read-only: true
       - name: Compare DNS, verified TLS and ordinary catalog requests
         run: python3 scripts/aniwave_network.py > "$RUNNER_TEMP/aniwave-network.json"
-      - name: Check catalog bookmarks, audio editions, HLS delivery and captions
+      - name: Check independent descriptions, genre shelves, playback and captions
         env:
           ANIMATINEE_PLAYBACK_LIVE: '1'
           ANIMATINEE_NETWORK_CHECK: '1'

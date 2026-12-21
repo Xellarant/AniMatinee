@@ -80,7 +80,7 @@ private suspend fun <T> available(block: suspend () -> T): T? = try {
 private suspend fun <T> catalogDiagnostics(block: suspend () -> T): T = try {
     block()
 } catch (error: AniWaveRequestException) {
-    throw ErrorLoadingException(error.failure.message)
+    throw ErrorLoadingException(error.message ?: error.failure.message)
 } catch (_: IOException) {
     throw ErrorLoadingException(AniWaveFailure.at(AniWaveStage.CATALOG, CX_ORIGIN, AniWaveProblem.INVALID).message)
 }
@@ -115,6 +115,7 @@ internal class AniWaveProvider(
     private val catalog = AniWaveCatalog("https://aniwave.si", get)
     private val playback = AniWavePlayback(get)
     private val cx = AniWaveCxCatalog(CX_ORIGIN, get, postJson)
+    internal fun descriptionDiagnostics(): List<AniWaveFailure> = cx.descriptionDiagnostics()
     private val streamCatalog = AniWaveStreamCatalog(get)
     private val match = AniWaveDubMatch(cx::search, cx::detail, cx.verifiedTitles)
     private val dubGaps = AniWaveDubGaps(hasCxDub)
@@ -178,16 +179,16 @@ internal class AniWaveProvider(
     private suspend fun searchCatalog(query: String): List<SearchResponse> {
         val term = query.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
         if (term.toHttpUrlOrNull() != null) return searchUrl(term)
-        var failure: AniWaveFailure? = null
+        var failureMessage: String? = null
         val newer = available {
             try { cx.search(term) } catch (error: AniWaveRequestException) {
-                failure = error.failure
+                failureMessage = error.message ?: error.failure.message
                 null
             }
         }
         val classics = cx.classics.filter { card -> card.aliases.any { it.contains(term, ignoreCase = true) } }
         if (newer == null && classics.isEmpty()) throw ErrorLoadingException(
-            failure?.message ?: "Unable to search the AniWave catalog.")
+            failureMessage ?: "Unable to search the AniWave catalog.")
         return (newer.orEmpty() + classics).distinctBy { it.id }.map { cxCard(it, false) }
     }
 
@@ -471,7 +472,9 @@ private val guestHttp by lazy {
     OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
 }
 
-private suspend fun aniWaveGuestJson(url: String, body: String): String = withAniListFallback(url) { endpoint ->
+private val aniListRequests = AniListRequestPolicy()
+
+private suspend fun aniWaveGuestJson(url: String, body: String): String = aniListRequests.request(url) { endpoint ->
     guestText(Request.Builder().url(endpoint).post(body.toRequestBody("application/json".toMediaType())))
 }
 
