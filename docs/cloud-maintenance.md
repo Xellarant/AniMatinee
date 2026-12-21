@@ -14,6 +14,18 @@ The existing [Pluto VOD probe](../scripts/Test-PlutoVod.ps1) explicitly invokes 
 
 Publish the prepared environment, then run the following trial in a **new task using that published environment**. A saved configuration or a setup-chat test alone is insufficient. Record the selected environment/configuration identity and actual execution location.
 
+## Start a fresh trial from the CLI
+
+Codex CLI 0.175.0 supports fresh published cloud tasks through `codex exec --cloud --env <saved-environment-id>`. The installed 0.155.0 CLI's legacy `codex cloud exec` command did not list this environment. See [the supported non-interactive Cloud launch change](https://github.com/openai/codex/pull/65586). Check the installed CLI's help before choosing flags; a verified isolated official binary can avoid changing the existing installation.
+
+Run from the repository with the existing ChatGPT sign-in and pass the saved environment selector, not the setup computer's runtime ID:
+
+```sh
+codex exec --cloud --env '<saved-environment-id>' 'Run the complete acceptance trial in docs/cloud-maintenance.md from origin/codex/cloud-maintenance-setup. Preserve the four-hour soft budget. Migrate the daily job only after a passing trial and verified environment binding.'
+```
+
+Verify the new task's actual source/latest published configuration before its tests. If a client stream disconnects, inspect the existing cloud task and continue that task as needed; do not start a duplicate trial. The [December 21 trial report](maintenance/2026-12-21-cloud-trial.md) records successful restoration, the remaining catalog failure and the decision to leave the local job active.
+
 ## Trial acceptance
 
 Plan the trial around a four-hour soft budget from its start. Reserve about 30 minutes for verification, reporting and cleanup. Consider the remaining budget before planning and implementation commands. If the budget is exceeded, finish or safely wrap up ongoing work as soon as reasonably possible; do not forcibly kill the task at four hours.
