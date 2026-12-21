@@ -34,10 +34,18 @@ internal data class AniWaveCxOptions(
 )
 
 @Suppress("UNUSED_PARAMETER") // Keep the provider's title/MAL hint callback signature compatible.
-internal class AniWaveCxPlayback(
-    getFrame: suspend (String) -> String = ::getGuestFrame,
-    private val post: suspend (ByteArray) -> ByteArray = ::postGuestRequest,
+internal class AniWaveCxPlayback private constructor(
+    getFrame: suspend (String) -> String,
+    private val transport: AniWavePlayerTransport,
 ) {
+    constructor() : this(::getGuestFrame, AniWavePlayerTransport(::postGuestRequest))
+
+    constructor(
+        getFrame: suspend (String) -> String = ::getGuestFrame,
+        origin: URI = site,
+        post: suspend (ByteArray) -> ByteArray,
+    ) : this(getFrame, AniWavePlayerTransport { AniWavePlayerResponse(post(it), origin) })
+
     private val requests = Semaphore(3)
     private val frames = AniWaveFramePlayback(getFrame)
 
@@ -78,7 +86,7 @@ internal class AniWaveCxPlayback(
             for (track in resolved.subtitles) captions.getOrPut(track.url) { track to label }
             for (track in reply.messages(7)) {
                 if (track.text(5) !in setOf(null, "", "captions", "subtitles")) continue
-                val url = deliveryUrl(track.text(1)) ?: continue
+                val url = deliveryUrl(track.text(1), reply.origin) ?: continue
                 val language = track.text(2)?.takeIf(String::isNotBlank) ?: track.text(3)?.takeIf(String::isNotBlank)
                 if (language != null && url !in captions) captions[url] = AniWaveCxSubtitle(url, language) to label
             }
@@ -95,16 +103,18 @@ internal class AniWaveCxPlayback(
 
     private data class PlayerReply(val fields: Fields? = null, val failure: AniWaveFailure? = null)
 
-    private fun failure(problem: AniWaveProblem) = AniWaveFailure.at(AniWaveStage.PLAYER, site.toString(), problem)
+    private fun failure(problem: AniWaveProblem, origin: URI = site) = AniWaveFailure.at(AniWaveStage.PLAYER, origin.toString(), problem)
 
     private suspend fun request(mediaId: Int, episode: Int, audio: String, server: String): PlayerReply = try {
         val payload = encodeRequest(mediaId, episode, audio, server)
-        val response = requests.withPermit { aniWaveFetch(AniWaveStage.PLAYER, site.toString()) { post(payload) } }
-        val fields = Fields(response)
-        if (fields.number(1) == 0L) PlayerReply(failure = failure(AniWaveProblem.UNAVAILABLE))
-        else if (fields.number(1) != 1L) PlayerReply(failure = failure(AniWaveProblem.INVALID))
+        val response = requests.withPermit { aniWaveFetch(AniWaveStage.PLAYER, site.toString()) { transport.post(payload) } }
+        val fields = try { Fields(response.bytes, response.origin) } catch (_: IOException) {
+            throw AniWaveRequestException(failure(AniWaveProblem.INVALID, response.origin))
+        }
+        if (fields.number(1) == 0L) PlayerReply(failure = failure(AniWaveProblem.UNAVAILABLE, fields.origin))
+        else if (fields.number(1) != 1L) PlayerReply(failure = failure(AniWaveProblem.INVALID, fields.origin))
         else if (fields.number(2) == episode.toLong() && fields.text(3) == audio) PlayerReply(fields)
-        else PlayerReply(failure = failure(AniWaveProblem.MISMATCH))
+        else PlayerReply(failure = failure(AniWaveProblem.MISMATCH, fields.origin))
     } catch (error: AniWaveRequestException) {
         PlayerReply(failure = error.failure)
     } catch (_: IOException) {
@@ -118,11 +128,11 @@ internal class AniWaveCxPlayback(
     }.toMap()
 
     private suspend fun options(reply: Fields, servers: Map<String, String>, id: Int, episode: Int, audio: String): AniWaveCxOptions {
-        if (reply.number(1) != 1L) return AniWaveCxOptions(failures = listOf(failure(AniWaveProblem.UNAVAILABLE)))
+        if (reply.number(1) != 1L) return AniWaveCxOptions(failures = listOf(failure(AniWaveProblem.UNAVAILABLE, reply.origin)))
         val native = reply.nativeStreams(servers)
         if (reply.text(11) != "frame") return AniWaveCxOptions(native,
-            failures = if (native.isEmpty()) listOf(failure(AniWaveProblem.NO_SOURCES)) else emptyList())
-        val label = servers[reply.text(4)] ?: return AniWaveCxOptions(failures = listOf(failure(AniWaveProblem.NO_SOURCES)))
+            failures = if (native.isEmpty()) listOf(failure(AniWaveProblem.NO_SOURCES, reply.origin)) else emptyList())
+        val label = servers[reply.text(4)] ?: return AniWaveCxOptions(failures = listOf(failure(AniWaveProblem.NO_SOURCES, reply.origin)))
         val sources = mutableListOf<AniWaveCxStream>()
         val tracks = mutableListOf<AniWaveCxSubtitle>()
         val failures = mutableListOf<AniWaveFailure>()
@@ -134,7 +144,7 @@ internal class AniWaveCxPlayback(
             tracks += result.subtitles
             failures += result.failures
         }
-        if (sources.isEmpty() && failures.isEmpty()) failures += failure(AniWaveProblem.NO_SOURCES)
+        if (sources.isEmpty() && failures.isEmpty()) failures += failure(AniWaveProblem.NO_SOURCES, reply.origin)
         return AniWaveCxOptions(sources, tracks, failures)
     }
 
@@ -143,13 +153,17 @@ internal class AniWaveCxPlayback(
         val label = servers[text(4)] ?: return emptyList()
         return messages(6).mapNotNull { source ->
             if (source.number(3) != 1L || source.text(4) != "hls") return@mapNotNull null
-            val url = deliveryUrl(source.text(1)) ?: return@mapNotNull null
+            val url = deliveryUrl(source.text(1), origin) ?: return@mapNotNull null
             AniWaveCxStream(url, label, source.text(2)?.takeIf(String::isNotBlank) ?: "Auto")
         }
     }
 }
 
 private val site = URI("https://aniwave.cx/")
+private data class AniWavePlayerResponse(val bytes: ByteArray, val origin: URI)
+private fun interface AniWavePlayerTransport {
+    suspend fun post(bytes: ByteArray): AniWavePlayerResponse
+}
 private const val MAX_REPLY = 256 * 1024
 private val guestClient by lazy {
     val cookies = object : CookieJar {
@@ -168,14 +182,14 @@ private val guestClient by lazy {
         .followRedirects(false).followSslRedirects(false).build()
 }
 
-private fun deliveryUrl(value: String?): String? {
+private fun deliveryUrl(value: String?, origin: URI): String? {
     if (value.isNullOrBlank()) return null
     return try {
         // The public player hands its same-origin URLs directly to JW Player. Preserve the
         // original path, query and delivery parameters for Media3 and subtitle requests.
-        val uri = site.resolve(URI(value))
+        val uri = origin.resolve(URI(value))
         uri.takeIf {
-            it.scheme == "https" && it.host.equals(site.host, ignoreCase = true) && it.rawUserInfo == null &&
+            it.scheme == "https" && it.host.equals(origin.host, ignoreCase = true) && it.rawUserInfo == null &&
                 (it.port == -1 || it.port == 443) && it.rawFragment == null && it.rawPath == "/api/m" && !it.rawQuery.isNullOrBlank()
         }?.toString()
     } catch (_: URISyntaxException) {
@@ -183,15 +197,20 @@ private fun deliveryUrl(value: String?): String? {
     }
 }
 
-private suspend fun postGuestRequest(bytes: ByteArray): ByteArray = aniWaveFetch(AniWaveStage.PLAYER, site.toString()) {
+private suspend fun postGuestRequest(bytes: ByteArray): AniWavePlayerResponse = withAniWaveMirror("https://aniwave.cx/api/p") { endpoint ->
+    postGuestRequestAt(bytes, endpoint)
+}
+
+private suspend fun postGuestRequestAt(bytes: ByteArray, endpoint: String): AniWavePlayerResponse = aniWaveFetch(AniWaveStage.PLAYER, endpoint) {
+    val origin = URI(endpoint).resolve("/")
     val fields = Fields(bytes)
     val id = fields.number(1) ?: throw IOException("Missing media ID.")
     val episode = fields.number(2) ?: throw IOException("Missing episode number.")
-    val watch = "https://aniwave.cx/watch/$id/ep-$episode"
-    getGuestPage(watch, "https://aniwave.cx/", AniWaveStage.WATCH)
+    val watch = origin.resolve("watch/$id/ep-$episode").toString()
+    getGuestPage(watch, origin.toString(), AniWaveStage.WATCH)
     val type = "application/x-protobuf".toMediaType()
-    val request = Request.Builder().url("https://aniwave.cx/api/p").post(bytes.toRequestBody(type))
-        .header("User-Agent", ANIWAVE_BROWSER_USER_AGENT).header("Origin", "https://aniwave.cx")
+    val request = Request.Builder().url(endpoint).post(bytes.toRequestBody(type))
+        .header("User-Agent", ANIWAVE_BROWSER_USER_AGENT).header("Origin", origin.toString().removeSuffix("/"))
         .header("Referer", watch).header("Accept", "application/x-protobuf").build()
     guestClient.newCall(request).readGuestBody { response ->
         response.requireAniWaveSuccess(AniWaveStage.PLAYER)
@@ -201,7 +220,7 @@ private suspend fun postGuestRequest(bytes: ByteArray): ByteArray = aniWaveFetch
         }
         val source = response.body.source()
         if (source.request(MAX_REPLY + 1L)) throw AniWaveRequestException(AniWaveFailure.at(AniWaveStage.PLAYER, request.url.toString(), AniWaveProblem.INVALID, response.code))
-        source.readByteArray()
+        AniWavePlayerResponse(source.readByteArray(), origin)
     }
 }
 
@@ -266,7 +285,7 @@ private fun encodeRequest(mediaId: Int, episode: Int, audio: String, server: Str
     return out.toByteArray()
 }
 
-private class Fields(bytes: ByteArray) {
+private class Fields(bytes: ByteArray, val origin: URI = site) {
     private val numbers = mutableMapOf<Int, Long>()
     private val data = mutableMapOf<Int, MutableList<ByteArray>>()
 
@@ -296,7 +315,7 @@ private class Fields(bytes: ByteArray) {
     fun number(field: Int): Long? = numbers[field]
     fun text(field: Int): String? = data[field]?.lastOrNull()?.toString(Charsets.UTF_8)
     fun messages(field: Int): List<Fields> = data[field].orEmpty().mapNotNull {
-        try { Fields(it) } catch (_: IOException) { null }
+        try { Fields(it, origin) } catch (_: IOException) { null }
     }
 }
 

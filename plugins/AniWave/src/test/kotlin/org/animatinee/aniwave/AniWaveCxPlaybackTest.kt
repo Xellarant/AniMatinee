@@ -3,6 +3,7 @@ package org.animatinee.aniwave
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -105,6 +106,16 @@ class AniWaveCxPlaybackTest {
         val result = resolver.resolve(21, 1, true, "One Piece")
         assertEquals(listOf(AniWaveCxStream("https://aniwave.cx$video", "Byse", "Auto (HD)")), result.streams)
         assertEquals(listOf(AniWaveCxSubtitle("https://aniwave.cx$captions", "English")), result.subtitles)
+    }
+
+    @Test fun nativeDeliveryAndCaptionsKeepTheActualMirrorOriginAndParameters() = runBlocking {
+        val resolver = AniWaveCxPlayback(origin = URI("https://aniwave.bz/")) {
+            defaultReply + source(video) + source("https://aniwave.cx/api/m?k=other-origin") + caption(captions)
+        }
+        val result = resolver.resolve(21, 1, true, "One Piece")
+        assertEquals(listOf("https://aniwave.bz$video"), result.streams.map { it.url })
+        assertEquals(listOf("https://aniwave.bz$captions"), result.subtitles.map { it.url })
+        assertTrue(result.failures.isEmpty())
     }
 
     @Test fun queriesAllReadyNativeAlternativesAndIsolatesFailuresAndDuplicates() = runBlocking {

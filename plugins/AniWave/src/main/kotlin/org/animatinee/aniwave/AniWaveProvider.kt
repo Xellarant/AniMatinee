@@ -477,10 +477,12 @@ internal suspend fun aniWaveGuestPage(url: String): String = guestText(Request.B
 
 private suspend fun guestText(builder: Request.Builder): String {
     val request = builder.header("User-Agent", GUEST_USER_AGENT).build()
-    return aniWaveFetch(AniWaveStage.CATALOG, request.url.toString()) {
-        guestHttp.newCall(request).readGuestBody { response ->
-            response.requireAniWaveSuccess(AniWaveStage.CATALOG)
-            response.body.string()
+    return withAniWaveMirror(request.url.toString()) { url ->
+        aniWaveFetch(AniWaveStage.CATALOG, url) {
+            guestHttp.newCall(request.newBuilder().url(url).build()).readGuestBody { response ->
+                response.requireAniWaveSuccess(AniWaveStage.CATALOG)
+                response.body.string()
+            }
         }
     }
 }

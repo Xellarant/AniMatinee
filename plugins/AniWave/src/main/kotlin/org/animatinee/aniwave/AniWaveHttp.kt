@@ -5,10 +5,26 @@ import java.io.IOException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Response
 
 internal const val ANIWAVE_BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+// Retry only the established catalog alias after a transport failure. HTTP responses,
+// TLS verification failures and invalid content are not a reason to switch origins.
+internal suspend fun <T> withAniWaveMirror(url: String, request: suspend (String) -> T): T = try {
+    request(url)
+} catch (error: AniWaveRequestException) {
+    val original = url.toHttpUrlOrNull()
+    if (original == null || !original.isHttps || original.host != "aniwave.cx" || original.port != 443 ||
+        original.username.isNotEmpty() || original.password.isNotEmpty() ||
+        error.failure.host != original.host || error.failure.problem !in setOf(
+            AniWaveProblem.DNS, AniWaveProblem.CONNECTION, AniWaveProblem.TIMEOUT,
+        )
+    ) throw error
+    request(original.newBuilder().host("aniwave.bz").build().toString())
+}
 
 internal suspend fun <T> Call.readGuestBody(read: (Response) -> T): T = suspendCancellableCoroutine { waiting ->
     waiting.invokeOnCancellation { cancel() }

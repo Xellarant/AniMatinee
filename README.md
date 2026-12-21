@@ -28,7 +28,7 @@ AniWave now uses AniWave.cx for home and text search, with AniWave.bz accepted a
 
 Dev v169 was published from `d2abb1f` after [Actions run #169](https://github.com/Xellarant/AniMatinee/actions/runs/50708876265) passed. Refresh **anmdev** and update AniWave to **169** for the device retest. Later checkout changes described in the verification notes are not included in that release.
 
-Paste an AniWave.cx, AniWave.bz, legacy AniWave.si or AniWaves.stream title or episode URL into the AniWave provider's search to open its matching title. Dub/sub choices saved in the URL are preserved.
+Paste an AniWave.cx, AniWave.bz, legacy AniWave.si or AniWaves.stream title or episode URL into the AniWave provider's search to open its matching title. Dub/sub choices saved in the URL are preserved. Catalog and player requests try the established `.bz` mirror once when `.cx` has a DNS, connection or timeout failure. The player repeats its watch-page preflight on the selected origin; TLS and HTTP failures do not trigger a mirror retry. Saved catalog identities remain canonical `.cx` URLs.
 
 On Google TV with CloudStream 4.9.1, open the controls during playback and choose **Source → Subtitles → English → Apply** when the stream offers English captions. **Load from Internet** in the same menu can search for additional subtitles when an online subtitle provider is active. For streams with multiple audio tracks, choose **Tracks → Audio tracks**.
 

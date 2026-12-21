@@ -89,6 +89,24 @@ The live probes also identify **HLS playlist**, **video segment** and **subtitle
 
 ## Verification scope
 
+### GitHub runner connection investigation
+
+The first five-case GitHub run stopped at the catalog, before reaching any player or Death Note's CDN. [The diagnostic run](https://github.com/Xellarant/AniMatinee/actions/runs/50783570470) isolated the failure:
+
+| Check | Local workstation | GitHub Ubuntu runner |
+| --- | --- | --- |
+| System `.cx` address lookup | `104.21.10.84`, `172.67.162.188` | `54.38.220.85` |
+| `.cx` TCP/TLS | Verified TLS 1.3 | TCP connection refused, before TLS |
+| `.cx` ordinary catalog GET | Python, curl and JVM: HTTP 200 | Python, curl and JVM: connection failure |
+| `.cx` JVM variants | Both user agents, HTTP/1.1 and HTTP/2 succeed | Both user agents and both protocol settings fail at connect |
+| `.bz` ordinary catalog GET | HTTP 200 | Verified TLS 1.3; HTTP 200 over HTTP/1.1 and HTTP/2 |
+
+These observations establish differing DNS answers and a refused endpoint, rather than an HTTP header or TLS negotiation failure. They do not establish why the resolver answers differ. No DNS records, hosts files, certificate checks or system security settings were changed.
+
+The transport now tries `.bz` once after `.cx` DNS, connection or timeout failures, using normal system resolution and TLS validation for that hostname. Catalog requests retain their method, body, path and query. Player fallback repeats the full watch-page GET and protobuf POST on the selected origin with its matching Origin, Referer and normal cookie jar. Relative native media/caption URLs retain the actual response origin; delivery parameters are preserved. HTTP errors, TLS failures, malformed responses and unrelated hosts do not select another mirror. Existing metadata, episode and audio identity checks still apply.
+
+The live workflow also records `scripts/aniwave_network.py` results and an opt-in JVM comparison (`ANIMATINEE_NETWORK_CHECK=1`). Reports include system/public DNS comparisons, matching hosts-file entries, verified TLS results, HTTP status/protocol, JVM connection phase and exception class names. Bodies, cookies, delivery URLs and raw exception messages are excluded. Manual dispatch can test a feature branch; scheduled checks remain on the default branch. The network comparison is diagnostic and does not turn failed playback cases into passes.
+
 Focused regression tests cover new and legacy details, metadata and audio editions, fractional episodes, conflicting episode rows, and the provider path from a new title or an old bare bookmark to the existing verified season fallback. Playback responses in those regressions are fixtures. Fresh public HTML also supplies a parsing smoke check. Actual Google TV playback still needs a device retest.
 
 The nightly health probe currently checks only whether the first home section contains a titled item. A passing run does not verify title loading, other shelves, search or playback.

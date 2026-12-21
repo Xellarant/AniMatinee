@@ -2,6 +2,8 @@
 
 import json
 import os
+from pathlib import Path
+import shutil
 import socket
 import ssl
 import subprocess
@@ -32,6 +34,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def probe(host, url, has_http2):
     result = {"host": host}
+    hosts_file = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/drivers/etc/hosts" if os.name == "nt" else Path("/etc/hosts")
+    result["hosts_entries"] = [line.split("#", 1)[0].split()[0] for line in hosts_file.read_text().splitlines()
+                               if host in line.split("#", 1)[0].split()[1:]] if hosts_file.exists() else []
+    if shutil.which("dig"):
+        result["dns_queries"] = {}
+        for label, resolver in (("system", []), ("cloudflare", ["@1.1.1.1"]), ("google", ["@8.8.8.8"])):
+            query = subprocess.run(["dig", "+short", "+time=2", "+tries=1", *resolver, host, "A"],
+                                   capture_output=True, text=True, timeout=5)
+            result["dns_queries"][label] = {"exit": query.returncode, "answers": query.stdout.splitlines()}
     try:
         addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
         result["dns"] = sorted({address[4][0] for address in addresses})
