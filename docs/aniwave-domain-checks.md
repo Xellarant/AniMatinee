@@ -36,6 +36,8 @@ Search accepts *Chuhai Lips*, *Hitozuma no Kuchibiru wa Kan Chuuhai no Aji ga Sh
 
 The verified catalog and MyAnimeList ID pairs are 186789 / 61023 and 192867 / 61694, respectively. Chuhai’s catalog record currently says “Unknown” and lists no episodes. Its fallback is restricted to the eight numbered archive entries matching the series, year, episode title, URL and audio edition. It excludes specials. To repeat the live check run `ANIMATINEE_ARCHIVE_LIVE=1 ./gradlew -PaniMatineeModules=AniWave :AniWave:testDebugUnitTest --tests '*AniWaveArchiveTest' --rerun`.
 
+A live check on December 22, 2026 verified R+ classifications, audience scores, Japanese voice credits and episode-one bookmarks on both series. All eight Android episodes and Chuhai episode one returned HLS playlists. Chuhai episodes 2–8 returned HTTP 404 from the supported frame host. The opt-in test reports missing playlists as failures and checks all episodes again each run. Playlist access does not confirm device decoding or the cut.
+
 ## Reported MegaPlay failures (historical)
 
 The user reported **No Links Found** after selecting **Start watching** in CloudStream 4.9.1 with AniWave v164 for these titles:

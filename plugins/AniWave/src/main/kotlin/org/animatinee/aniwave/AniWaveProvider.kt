@@ -401,7 +401,8 @@ internal class AniWaveProvider(
             if (streams.isEmpty() && !hasCx) {
                 val hosts = primaryPage?.let(playback::unsupportedPlayerHosts).orEmpty()
                 throw ErrorLoadingException(if (hosts.isNotEmpty()) {
-                    "This AniWave episode uses unsupported player hosts: ${hosts.joinToString(", ")}. No supported backup was found."
+                    val reason = aniWaveFailureMessage(failures, "No supported backup was found.")
+                    "This AniWave episode uses unsupported player hosts: ${hosts.joinToString(", ")}. $reason"
                 } else aniWaveFailureMessage(failures, "No supported guest player is available for this AniWave episode."))
             }
             true

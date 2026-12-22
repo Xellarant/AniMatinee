@@ -34,33 +34,49 @@ class AniWaveArchiveTest {
         }
     }
 
-    @Test(timeout = 180_000) fun searchToSubbedPlaylist() {
+    @Test(timeout = 300_000) fun chuhaiSearchToSubbedPlaylists() = checkPlaylists(AniWaveArchive.CHUHAI)
+    @Test(timeout = 300_000) fun androidSearchToSubbedPlaylists() = checkPlaylists(AniWaveArchive.ANDROID)
+
+    private fun checkPlaylists(entry: AniWaveArchive) {
         assumeTrue(System.getenv("ANIMATINEE_ARCHIVE_LIVE") == "1")
         val client = OkHttpClient()
         runBlocking {
             val provider = AniWaveProvider()
-            for (entry in AniWaveArchive.entries) {
-                val card = provider.search(entry.aliases.first()).single { it.url == entry.series }
-                val show = provider.load(card.url) as AnimeLoadResponse
-                assertEquals("R+", show.contentRating)
-                assertNotNull(show.score)
-                assertTrue(show.actors.orEmpty().any { !it.voiceActor?.name.isNullOrBlank() })
-                val episodes = show.episodes.values.flatten()
-                assertEquals((1..8).toList(), episodes.map { it.episode }.sortedBy { it })
-                assertTrue(episodes.all { it.data.contains("#aniwave-sub=") })
-                val first = episodes.single { it.episode == 1 }
-                for (bookmark in listOf(first.data, first.data.substringBefore('#'), episodes.single { it.episode == 8 }.data)) {
-                    val links = mutableListOf<ExtractorLink>()
-                    assertTrue(provider.loadLinks(bookmark, false, {}, links::add))
-                    val link = links.first { it.name.contains("Subbed") }
+            val card = provider.search(entry.aliases.first()).single { it.url == entry.series }
+            val show = provider.load(card.url) as AnimeLoadResponse
+            assertEquals("R+", show.contentRating)
+            assertNotNull(show.score)
+            assertTrue(show.actors.orEmpty().any { !it.voiceActor?.name.isNullOrBlank() })
+            val episodes = show.episodes.values.flatten()
+            assertEquals((1..8).toList(), episodes.map { it.episode }.sortedBy { it })
+            assertTrue(episodes.all { it.data.contains("#aniwave-sub=") })
+            val failures = mutableListOf<String>()
+            suspend fun check(bookmark: String, label: String) {
+                val links = mutableListOf<ExtractorLink>()
+                try {
+                    provider.loadLinks(bookmark, false, {}, links::add)
+                    val link = links.firstOrNull { it.name.contains("Subbed") }
+                    if (link == null) {
+                        failures += "$label missing subbed link"
+                        return
+                    }
                     val request = Request.Builder().url(link.url)
                     link.headers.forEach { (key, value) -> request.header(key, value) }
                     if (link.referer.isNotBlank()) request.header("Referer", link.referer)
                     client.newCall(request.build()).execute().use {
-                        assertTrue(it.isSuccessful && it.peekBody(32).string().startsWith("#EXTM3U"))
+                        if (!it.isSuccessful || !it.peekBody(32).string().startsWith("#EXTM3U")) {
+                            failures += "$label invalid playlist (HTTP ${it.code})"
+                        } else println("$label playlist OK")
                     }
+                } catch (error: com.lagradost.cloudstream3.ErrorLoadingException) {
+                    failures += "$label ${error.message}"
+                } catch (error: java.io.IOException) {
+                    failures += "$label ${error.javaClass.simpleName}"
                 }
             }
+            check(episodes.single { it.episode == 1 }.data.substringBefore('#'), "legacy bookmark")
+            for (episode in episodes) check(episode.data, "episode ${episode.episode}")
+            assertTrue(failures.joinToString("\n"), failures.isEmpty())
         }
     }
 }
