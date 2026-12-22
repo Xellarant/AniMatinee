@@ -13,6 +13,7 @@ REQUIRED = {
         "ecchiShelfReturnsTitles", "blueBoxHasItsTitleDescription",
         "aristocratSeasonThreeHasItsTitleDescription", "eroticaShelfReturnsTitles",
         "fullClearingHasItsTitleDescription", "genreFiltersReturnDifferentLists",
+        "homeWidgetsReturnTitledItems",
     },
     "AniWaveLivePlaybackTest": {
         "bookmarkReachesMediaAndCaptions[stream title / One Piece 1 sub]",

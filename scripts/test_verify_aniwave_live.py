@@ -27,7 +27,7 @@ class VerifyAniWaveLiveTest(unittest.TestCase):
 
     def test_complete_real_cases_pass(self):
         result = verify(self.directory)
-        self.assertEqual(sum(item["required_passed"] for item in result.values()), 12)
+        self.assertEqual(sum(item["required_passed"] for item in result.values()), 13)
 
     def test_zero_cases_cannot_pass_using_success_counters(self):
         self.change(lambda root: [root.remove(case) for case in list(root)])
@@ -40,6 +40,16 @@ class VerifyAniWaveLiveTest(unittest.TestCase):
             root.set("tests", str(len(root)))
         self.change(remove)
         with self.assertRaises(ValueError):
+            verify(self.directory)
+
+    def test_previous_matrix_without_home_widgets_is_rejected(self):
+        def remove_widget(root):
+            for case in root.findall("testcase"):
+                if case.get("name") == "homeWidgetsReturnTitledItems":
+                    root.remove(case)
+            root.set("tests", str(len(root)))
+        self.change(remove_widget)
+        with self.assertRaisesRegex(ValueError, "Missing or duplicated required cases"):
             verify(self.directory)
 
     def test_failure_error_and_skip_elements_cannot_hide_behind_zero_counters(self):
@@ -72,7 +82,7 @@ class VerifyAniWaveLiveTest(unittest.TestCase):
             ET.SubElement(root, "testcase", name="additionalCatalogGuard")
             root.set("tests", str(len(root)))
         self.change(add)
-        self.assertEqual(verify(self.directory)["AniWaveCatalogLiveTest"]["total_passed"], 7)
+        self.assertEqual(verify(self.directory)["AniWaveCatalogLiveTest"]["total_passed"], 8)
 
 
 if __name__ == "__main__":
