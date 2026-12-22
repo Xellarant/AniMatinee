@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '47 9 * * *'
   workflow_dispatch:
+    inputs:
+      metadata_diagnostics:
+        description: Compare two public metadata POSTs without recording response text
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,6 +39,9 @@ jobs:
           cache-read-only: true
       - name: Compare DNS, verified TLS and ordinary catalog requests
         run: python3 scripts/aniwave_network.py > "$RUNNER_TEMP/aniwave-network.json"
+      - name: Compare direct AniList and proxy metadata responses
+        if: github.event_name == 'workflow_dispatch' && inputs.metadata_diagnostics
+        run: python3 scripts/anilist_network.py > "$RUNNER_TEMP/anilist-network.json"
       - name: Check independent descriptions, genre shelves, playback and captions
         env:
           ANIMATINEE_PLAYBACK_LIVE: '1'
@@ -50,5 +58,6 @@ jobs:
             plugins/AniWave/build/test-results/testDebugUnitTest/TEST-org.animatinee.aniwave.AniWaveNetworkCheckTest.xml
             plugins/AniWave/build/test-results/testDebugUnitTest/TEST-org.animatinee.aniwave.AniWaveCatalogLiveTest.xml
             ${{ runner.temp }}/aniwave-network.json
+            ${{ runner.temp }}/anilist-network.json
           if-no-files-found: warn
           retention-days: 7
