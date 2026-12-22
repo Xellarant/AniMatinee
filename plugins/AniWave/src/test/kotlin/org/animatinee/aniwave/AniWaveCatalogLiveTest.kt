@@ -21,6 +21,12 @@ class AniWaveCatalogLiveTest {
         assertFalse("Genre filters returned the same generic list", shelf("Ecchi") == shelf("Erotica"))
     }
 
+    @Test(timeout = 180_000) fun homeWidgetsReturnTitledItems() = live {
+        for (widget in AniWaveCxShelf.entries.filter { it.tab != null }) {
+            assertTrue(widget.label, shelf(widget.label).all { it.isNotBlank() })
+        }
+    }
+
     private fun description(id: Int, title: String) = live {
         // A fresh provider per title prevents a cached plot from hiding an unavailable source.
         val provider = AniWaveProvider()

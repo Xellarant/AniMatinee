@@ -18,19 +18,24 @@ internal const val ANIWAVE_BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; W
 private val metadataClockStart = System.nanoTime()
 internal fun aniWaveElapsedMillis(): Long = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - metadataClockStart)
 
-// Retry only the established catalog alias after a transport failure. HTTP responses,
-// TLS verification failures and invalid content are not a reason to switch origins.
-internal suspend fun <T> withAniWaveMirror(url: String, request: suspend (String) -> T): T = try {
-    request(url)
-} catch (error: AniWaveRequestException) {
+// Keep .cx bookmark identities stable, but send guest requests to the working .bz origin.
+// Only retry transport failures. Both hosts require normal certificate and hostname checks.
+internal suspend fun <T> withAniWaveMirror(url: String, request: suspend (String) -> T): T {
     val original = url.toHttpUrlOrNull()
     if (original == null || !original.isHttps || original.host != "aniwave.cx" || original.port != 443 ||
-        original.username.isNotEmpty() || original.password.isNotEmpty() ||
-        error.failure.host != original.host || error.failure.problem !in setOf(
-            AniWaveProblem.DNS, AniWaveProblem.CONNECTION, AniWaveProblem.TIMEOUT,
-        )
-    ) throw error
-    request(original.newBuilder().host("aniwave.bz").build().toString())
+        original.username.isNotEmpty() || original.password.isNotEmpty()
+    ) return request(url)
+
+    val preferred = original.newBuilder().host("aniwave.bz").build()
+    return try {
+        request(preferred.toString())
+    } catch (error: AniWaveRequestException) {
+        if (error.failure.host != preferred.host || error.failure.problem !in setOf(
+                AniWaveProblem.DNS, AniWaveProblem.CONNECTION, AniWaveProblem.TIMEOUT,
+            )
+        ) throw error
+        request(url)
+    }
 }
 
 // Match the site's public AniList client: a rate-limited/unavailable proxy can use
@@ -87,7 +92,7 @@ internal class AniListRequestPolicy(
                     val seconds = (error.failure.retrySeconds ?: 60).coerceAtLeast(1)
                     val cooldown = Blocked(aniWaveDeadline(clock(), seconds), error.failure)
                     blocked[key] = cooldown
-                    // A transport retry may have received the response on the established mirror.
+                    // The logical .cx endpoint and the responding .bz host share this cooldown.
                     if (key == "aniwave.cx" && error.failure.host == "aniwave.bz") blocked["aniwave.bz"] = cooldown
                 }
                 throw error

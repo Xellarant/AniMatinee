@@ -12,10 +12,18 @@ class AniWaveMirrorTransportTest {
     private val primary = "https://aniwave.cx/api-proxy/info/21?source=anilist"
     private val mirror = "https://aniwave.bz/api-proxy/info/21?source=anilist"
 
-    @Test fun aSuccessfulPrimaryIsNotRetried() = runBlocking {
+    @Test fun canonicalCatalogRequestsPreferTheWorkingMirror() = runBlocking {
         val requested = mutableListOf<String>()
         assertEquals("catalog", withAniWaveMirror(primary) { requested += it; "catalog" })
-        assertEquals(listOf(primary), requested)
+        assertEquals(listOf(mirror), requested)
+    }
+
+    @Test fun homePagesAndPlayerStartOnTheSameVerifiedOrigin() = runBlocking {
+        for (path in listOf("/api/home-widget?tab=updated-dub&page=2", "/api/anilist", "/api/p")) {
+            val calls = mutableListOf<String>()
+            withAniWaveMirror("https://aniwave.cx$path") { calls += it }
+            assertEquals(listOf("https://aniwave.bz$path"), calls)
+        }
     }
 
     @Test fun transportFailureUsesOneKnownMirrorAndPreservesPathAndQuery() = runBlocking {
@@ -23,17 +31,17 @@ class AniWaveMirrorTransportTest {
             val requested = mutableListOf<String>()
             val response = withAniWaveMirror(primary) { url ->
                 requested += url
-                if (url == primary) throw AniWaveRequestException(AniWaveFailure.at(AniWaveStage.CATALOG, url, problem))
+                if (url == mirror) throw AniWaveRequestException(AniWaveFailure.at(AniWaveStage.CATALOG, url, problem))
                 "catalog"
             }
             assertEquals("catalog", response)
-            assertEquals(listOf(primary, mirror), requested)
+            assertEquals(listOf(mirror, primary), requested)
         }
     }
 
     @Test fun httpTlsInvalidAndUnavailableResponsesAreNotRetried() {
         for (problem in listOf(AniWaveProblem.HTTP, AniWaveProblem.TLS, AniWaveProblem.INVALID, AniWaveProblem.UNAVAILABLE)) {
-            val expected = AniWaveRequestException(AniWaveFailure.at(AniWaveStage.PLAYER, primary, problem, if (problem == AniWaveProblem.HTTP) 403 else null))
+            val expected = AniWaveRequestException(AniWaveFailure.at(AniWaveStage.PLAYER, mirror, problem, if (problem == AniWaveProblem.HTTP) 403 else null))
             var calls = 0
             val actual = assertThrows(AniWaveRequestException::class.java) {
                 runBlocking { withAniWaveMirror(primary) { calls++; throw expected } }
@@ -60,7 +68,7 @@ class AniWaveMirrorTransportTest {
         }
     }
 
-    @Test fun aMirrorFailureIsReportedWithoutRecursionOrStalePrimaryError() {
+    @Test fun aFallbackFailureIsReportedWithoutRecursionOrStaleMirrorError() {
         val requested = mutableListOf<String>()
         val actual = assertThrows(AniWaveRequestException::class.java) {
             runBlocking { withAniWaveMirror(primary) { url ->
@@ -68,8 +76,8 @@ class AniWaveMirrorTransportTest {
                 throw AniWaveRequestException(AniWaveFailure.at(AniWaveStage.WATCH, url, AniWaveProblem.CONNECTION))
             } }
         }
-        assertEquals(listOf(primary, mirror), requested)
-        assertEquals("aniwave.bz", actual.failure.host)
+        assertEquals(listOf(mirror, primary), requested)
+        assertEquals("aniwave.cx", actual.failure.host)
     }
 
     @Test fun cancellationDoesNotStartAMirrorRequest() {
