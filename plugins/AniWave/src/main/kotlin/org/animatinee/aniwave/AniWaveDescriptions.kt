@@ -3,11 +3,16 @@ package org.animatinee.aniwave
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.lagradost.cloudstream3.Actor
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.jsoup.Jsoup
+
+internal data class AniWaveCredit(val character: Actor, val japanese: Actor?, val english: Actor?)
 
 /** Optional title metadata only. Never changes catalog IDs, editions or episode availability. */
 internal class AniWaveDescriptions(
@@ -15,7 +20,10 @@ internal class AniWaveDescriptions(
     private val clock: () -> Long = ::aniWaveElapsedMillis,
     private val postJson: suspend (String, String) -> String,
 ) {
-    private data class Metadata(val title: String?, val format: String?, val plot: String?, val prequel: Int?)
+    private data class Metadata(
+        val title: String?, val format: String?, val plot: String?, val prequel: Int?,
+        val score: Int?, val cast: List<AniWaveCredit>,
+    )
     private data class Cached(val time: Long, val metadata: Metadata)
     private val cache = LinkedHashMap<Int, Cached>(16, 0.75f, true)
     private data class Failed(val until: Long, val failures: List<AniWaveFailure>, val allowStale: Boolean)
@@ -27,6 +35,18 @@ internal class AniWaveDescriptions(
         (failed.values.flatMap { it.failures } + cache.values.filter { meaningful(it.metadata.plot) == null }.map {
             AniWaveFailure.at(AniWaveStage.METADATA, "$origin/api/anilist", AniWaveProblem.METADATA_MISSING, 200)
         }).distinct()
+    }
+
+    suspend fun enrich(detail: AniWaveCxDetail): AniWaveCxDetail {
+        val id = detail.card.id
+        val plot = resolve(id, detail.plot)
+        // Reuse the synopsis lookup. Bound the wait when the publisher already supplied a plot.
+        val current = withTimeoutOrNull(5_000) { metadata(id) }
+        return detail.copy(
+            plot = plot,
+            rating = detail.rating ?: current?.score?.div(10.0),
+            cast = current?.cast.orEmpty(),
+        )
     }
 
     suspend fun resolve(id: Int, original: String?): String? {
@@ -83,7 +103,14 @@ internal class AniWaveDescriptions(
                 edge.path("node").path("id").takeIf { it.isIntegralNumber && it.canConvertToInt() }?.intValue()?.takeIf { it > 0 }
             }.distinct()
             Metadata(node.path("title").plain("english") ?: node.path("title").plain("romaji"),
-                node.plain("format"), node.plain("description"), parents.singleOrNull())
+                node.plain("format"), node.plain("description"), parents.singleOrNull(),
+                node.path("averageScore").takeIf { it.isInt && it.intValue() in 1..100 }?.intValue(),
+                node.at("/characters/edges").filter { it.path("role").asText() == "MAIN" }.take(10).mapNotNull { edge ->
+                    val character = edge.path("node").actor() ?: return@mapNotNull null
+                    val japanese = edge.path("japanese").firstNotNullOfOrNull { it.actor() }
+                    val english = edge.path("english").firstNotNullOfOrNull { it.actor() }
+                    AniWaveCredit(character, japanese, english)
+                }.distinctBy { it.character.name })
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -107,6 +134,13 @@ internal class AniWaveDescriptions(
         result
     }
 
+    private fun JsonNode.actor(): Actor? {
+        val name = path("name").plain("full") ?: return null
+        val image = at("/image/medium").takeIf { it.isTextual }?.textValue()?.toHttpUrlOrNull()
+            ?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
+        return Actor(name, image?.toString())
+    }
+
     private fun JsonNode.plain(field: String): String? = get(field)?.takeIf { it.isTextual }?.textValue()?.let {
         Jsoup.parseBodyFragment(it).text().trim().ifEmpty { null }
     }
@@ -125,6 +159,15 @@ internal class AniWaveDescriptions(
             query (${'$'}id: Int!) {
               Media(id: ${'$'}id, type: ANIME) {
                 id format title { english romaji } description(asHtml: false)
+                averageScore
+                characters(role: MAIN, perPage: 10, sort: [RELEVANCE]) {
+                  edges {
+                    role
+                    node { name { full } image { medium } }
+                    japanese: voiceActors(language: JAPANESE) { name { full } image { medium } }
+                    english: voiceActors(language: ENGLISH) { name { full } image { medium } }
+                  }
+                }
                 relations { edges { relationType node { id type format } } }
               }
             }

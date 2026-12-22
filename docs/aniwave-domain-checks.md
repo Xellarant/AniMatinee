@@ -30,7 +30,13 @@ The repair accepts both layouts. On new watch pages, the named parent series, se
 
 The sampled Solo Leveling season 2 episode 1 page explicitly said **“No playable server is saved for this episode.”** A parser repair cannot restore a server the publisher has removed. AniWave.cx remains a separate, live dependency; its catalog search has previously returned HTTP 429, so a matching backup is not guaranteed.
 
-## Reported MegaPlay failures
+## Archive playback for Chuhai Lips and Android
+
+Search accepts *Chuhai Lips*, *Hitozuma no Kuchibiru wa Kan Chuuhai no Aji ga Shite* and both the “Innocence” and “Virginity” names for *Does It Count If You Lose Your Innocence to an Android?*. The archive remains the source of the subbed episode list. The player uses AniWave’s supported guest path for matching numbered episodes. The alternate source does not identify the cut, even when the archive title says “Uncensored”.
+
+The verified catalog and MyAnimeList ID pairs are 186789 / 61023 and 192867 / 61694, respectively. Chuhai’s catalog record currently says “Unknown” and lists no episodes. Its fallback is restricted to the eight numbered archive entries matching the series, year, episode title, URL and audio edition. It excludes specials. To repeat the live check run `ANIMATINEE_ARCHIVE_LIVE=1 ./gradlew -PaniMatineeModules=AniWave :AniWave:testDebugUnitTest --tests '*AniWaveArchiveTest' --rerun`.
+
+## Reported MegaPlay failures (historical)
 
 The user reported **No Links Found** after selecting **Start watching** in CloudStream 4.9.1 with AniWave v164 for these titles:
 

@@ -11,6 +11,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.jsoup.Jsoup
@@ -52,6 +53,10 @@ internal data class AniWaveCxDetail(
     val genres: List<String>,
     val duration: Int?,
     val episodes: List<AniWaveCxEpisode>,
+    val malId: Int? = null,
+    val rating: Double? = null,
+    val ageRating: String? = null,
+    val cast: List<AniWaveCredit> = emptyList(),
 )
 
 internal class AniWaveCxCatalog(
@@ -61,6 +66,7 @@ internal class AniWaveCxCatalog(
 ) {
     private val origin = URI(baseUrl.trimEnd('/'))
     private val mapper = ObjectMapper()
+    private val classification = AniWaveClassification(get)
     private val descriptions = AniWaveDescriptions(origin.toString(), postJson = postJson)
     fun descriptionDiagnostics(): List<AniWaveFailure> = descriptions.diagnostics()
 
@@ -170,12 +176,26 @@ internal class AniWaveCxCatalog(
         return AniWaveCxDetail(
             card, data.plain("synopsis") ?: data.plain("description"), data.image("banner") ?: data.image("fanart"),
             card.year, data.strings("genres"), data.positiveInt("duration"), episodes,
+            data.positiveInt("malId"),
+            data.path("rating").takeIf { it.isNumber }?.doubleValue()?.takeIf { it > 0 && it <= 10 },
+            data.text("ageRating")?.takeUnless { it.lowercase(Locale.ROOT) in setOf("unknown", "n/a", "none") },
         )
     }
 
     // Matching/bookmark recovery needs identity and episode data, not extra plot requests.
     suspend fun withDescription(detail: AniWaveCxDetail): AniWaveCxDetail =
-        detail.copy(plot = descriptions.resolve(detail.card.id, detail.plot))
+        kotlinx.coroutines.coroutineScope {
+            val supplemental = async { classification.supplement(detail) }
+            val enriched = descriptions.enrich(detail)
+            val listing = supplemental.await()
+            enriched.copy(
+                ageRating = listing.ageRating,
+                rating = enriched.rating ?: listing.rating,
+                cast = enriched.cast.ifEmpty { listing.cast },
+            )
+        }
+
+    suspend fun archiveCredits(detail: AniWaveCxDetail) = classification.supplement(detail)
 
     private fun card(row: JsonNode): AniWaveCxCard? {
         val id = row.positiveInt("id") ?: return null

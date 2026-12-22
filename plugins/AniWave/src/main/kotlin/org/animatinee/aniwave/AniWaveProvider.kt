@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.animatinee.aniwave
 
+import com.lagradost.cloudstream3.ActorData
+import com.lagradost.cloudstream3.ActorRole
+import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.DubStatus
 import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.HomePageList
@@ -179,6 +182,11 @@ internal class AniWaveProvider(
     private suspend fun searchCatalog(query: String): List<SearchResponse> {
         val term = query.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
         if (term.toHttpUrlOrNull() != null) return searchUrl(term)
+        val archive = AniWaveArchive.entries.filter { it.matches(term) }.mapNotNull { entry ->
+            available { catalog.detail(entry.series) }?.takeIf {
+                it.card.title == entry.title && it.year == entry.year
+            }?.card?.let { card(it) }
+        }
         var failureMessage: String? = null
         val newer = available {
             try { cx.search(term) } catch (error: AniWaveRequestException) {
@@ -187,9 +195,9 @@ internal class AniWaveProvider(
             }
         }
         val classics = cx.classics.filter { card -> card.aliases.any { it.contains(term, ignoreCase = true) } }
-        if (newer == null && classics.isEmpty()) throw ErrorLoadingException(
+        if (newer == null && classics.isEmpty() && archive.isEmpty()) throw ErrorLoadingException(
             failureMessage ?: "Unable to search the AniWave catalog.")
-        return (newer.orEmpty() + classics).distinctBy { it.id }.map { cxCard(it, false) }
+        return archive + (newer.orEmpty() + classics).distinctBy { it.id }.map { cxCard(it, false) }
     }
 
     private suspend fun searchUrl(value: String): List<SearchResponse> {
@@ -282,7 +290,21 @@ internal class AniWaveProvider(
         response.tags = detail.tags
         response.year = detail.year
         response.duration = detail.durationMinutes
+        if (matched != null) response.addCredits(cx.archiveCredits(matched), dubbed?.let { CxEdition.single(it) } ?: CxEdition.ALL)
         return response
+    }
+
+    private fun LoadResponse.addCredits(detail: AniWaveCxDetail, edition: CxEdition) {
+        score = detail.rating?.let { Score.from10(it) }
+        contentRating = detail.ageRating
+        actors = detail.cast.mapNotNull { credit ->
+            val voice = when (edition) {
+                CxEdition.DUB -> credit.english
+                CxEdition.SUB -> credit.japanese
+                CxEdition.ALL -> credit.japanese ?: credit.english
+            } ?: return@mapNotNull null
+            ActorData(credit.character, ActorRole.Main, null, voice)
+        }.ifEmpty { null }
     }
 
     private fun cxEpisode(detail: AniWaveCxDetail, ep: AniWaveCxEpisode, edition: CxEdition) =
@@ -316,6 +338,7 @@ internal class AniWaveProvider(
         response.year = detail.year
         response.tags = detail.genres
         response.duration = detail.duration
+        response.addCredits(detail, edition)
         return response
     }
 

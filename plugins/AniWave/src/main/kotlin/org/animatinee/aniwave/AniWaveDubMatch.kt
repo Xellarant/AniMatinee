@@ -42,6 +42,17 @@ internal class AniWaveDubMatch(
 
     suspend fun series(legacy: AniWaveDetail): AniWaveCxDetail? {
         val label = seriesLabel(legacy) ?: return null
+        val archive = AniWaveArchive.entries.singleOrNull { it.series == legacy.card.url }
+        if (archive != null) {
+            if (label.dubbed != false) return null
+            return try {
+                detail(archive.watch)?.let { archive.align(legacy, it) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
         val title = label.title
         val identity = Identity(legacy.card.url, label, legacy.year)
         synchronized(matches) {

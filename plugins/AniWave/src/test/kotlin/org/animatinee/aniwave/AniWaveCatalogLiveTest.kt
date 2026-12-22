@@ -37,6 +37,13 @@ class AniWaveCatalogLiveTest {
         val detail = provider.load("https://aniwave.cx/watch/$id/ep-1")
         assertTrue("Title identity changed for $id", detail.name.startsWith(title))
         val diagnostic = provider.descriptionDiagnostics().joinToString(" ") { it.message }
+        if (id == 170942) {
+            assertTrue("Missing Blue Box classification", !detail.contentRating.isNullOrBlank())
+            assertTrue("Missing Blue Box score", detail.score != null)
+            assertTrue("Missing main voice credits. $diagnostic", detail.actors.orEmpty().any {
+                it.actor.name.isNotBlank() && !it.voiceActor?.name.isNullOrBlank()
+            })
+        }
         assertTrue("Missing title synopsis for $id. $diagnostic", detail.plot.orEmpty().length > 100)
         assertFalse(detail.plot.orEmpty().equals("No plot found", ignoreCase = true))
     }
