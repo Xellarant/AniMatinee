@@ -145,6 +145,10 @@ Optional metadata failures retain both the proxy and upstream stages for diagnos
 
 Fixture regressions cover timing parsing, per-origin cooldowns, request pacing, simultaneous lookups, cancellation, stale expiry, wrong IDs, GraphQL errors, fallback diagnostics and redaction. A successful fixture or GitHub runner result does not establish that an unavailable cloud metadata endpoint has recovered; the published-cloud trial must report that result separately.
 
+For a controlled environment comparison, manually dispatch **AniWave live playback** with **metadata_diagnostics** enabled, or run `python scripts/anilist_network.py`. This opt-in diagnostic reads the current production query and User-Agent from source and makes exactly two bounded POSTs: direct AniList and the AniWave proxy. It preserves inherited proxies and TLS verification, follows no redirects, and reports the public request hash, status, fixed denial markers and exact-ID/description-length checks. It reads at most an 8 KiB preview plus one truncation byte and retains no raw body, cookie values or original transport messages. HTTP failures are diagnostic results rather than a replacement for the live assertions. The scheduled workflow leaves these extra requests disabled.
+
+The [22 December cloud comparison](maintenance/2026-12-22-anilist-cloud-trial.md) confirmed that identical direct AniList requests return 200 locally and on GitHub but a Cloudflare 403 block page in cloud. The AniWave proxy briefly returned 200 before the cold trial again encountered 429. That trial passed 14 of 16 live checks; the same two descriptions failed. No supported request/configuration fix was identified, so cloud migration remains deferred and the local maintenance schedule stays active.
+
 ## Reproduce the public page checks
 
 These commands read catalog pages only. Do not include cookie values or signed media URLs in shared diagnostics.
