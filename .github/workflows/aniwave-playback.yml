@@ -1,10 +1,15 @@
 name: AniWave live playback
+run-name: AniWave live playback · ${{ inputs.maintenance_run || github.event_name }}
 
 on:
   schedule:
     - cron: '47 9 * * *'
   workflow_dispatch:
     inputs:
+      maintenance_run:
+        description: Unique maintenance correlation ID (leave blank for ordinary dispatch)
+        type: string
+        default: ''
       metadata_diagnostics:
         description: Compare two public metadata POSTs without recording response text
         type: boolean
@@ -48,6 +53,8 @@ jobs:
           ANIMATINEE_NETWORK_CHECK: '1'
           ANIMATINEE_CATALOG_LIVE: '1'
         run: bash gradlew --no-daemon -PaniMatineeModules=AniWave :AniWave:testDebugUnitTest --tests org.animatinee.aniwave.AniWaveLivePlaybackTest --tests org.animatinee.aniwave.AniWaveNetworkCheckTest --tests org.animatinee.aniwave.AniWaveCatalogLiveTest --rerun
+      - name: Verify required live checks passed
+        run: python3 scripts/verify_aniwave_live.py plugins/AniWave/build/test-results/testDebugUnitTest
       - name: Upload playback test results
         if: always() && !cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
