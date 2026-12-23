@@ -187,8 +187,8 @@ internal class AniWaveCxPlayback internal constructor(
 }
 
 private val site = URI("https://aniwave.cx/")
-private data class AniWavePlayerResponse(val bytes: ByteArray, val origin: URI)
-private fun interface AniWavePlayerTransport {
+internal data class AniWavePlayerResponse(val bytes: ByteArray, val origin: URI)
+internal fun interface AniWavePlayerTransport {
     suspend fun post(bytes: ByteArray): AniWavePlayerResponse
 }
 private const val MAX_REPLY = 256 * 1024
@@ -252,6 +252,9 @@ private suspend fun postGuestRequestAt(bytes: ByteArray, endpoint: String): AniW
 }
 
 private suspend fun getGuestFrame(url: String): String = getGuestPage(url, "https://aniwave.cx/", AniWaveStage.FRAME)
+
+private suspend fun getGuestFrameAt(url: String, referer: String): String =
+    getGuestPage(url, referer, AniWaveStage.FRAME)
 
 internal suspend fun getGuestPage(url: String, referer: String, stage: AniWaveStage, ajax: Boolean = false): String = aniWaveFetch(stage, url) {
     fun invalid(): Nothing = throw AniWaveRequestException(AniWaveFailure.at(stage, url, AniWaveProblem.INVALID))
