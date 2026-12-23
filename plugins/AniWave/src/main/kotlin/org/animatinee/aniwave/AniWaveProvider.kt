@@ -399,11 +399,18 @@ internal class AniWaveProvider(
             val (primaryPage, streams) = legacyRequest.await()
             if (!publishPrimaryWhenReady) emitLegacy(streams, emitLink)
             if (streams.isEmpty() && !hasCx) {
-                val hosts = primaryPage?.let(playback::unsupportedPlayerHosts).orEmpty()
-                throw ErrorLoadingException(if (hosts.isNotEmpty()) {
-                    val reason = aniWaveFailureMessage(failures, "No supported backup was found.")
-                    "This AniWave episode uses unsupported player hosts: ${hosts.joinToString(", ")}. $reason"
-                } else aniWaveFailureMessage(failures, "No supported guest player is available for this AniWave episode."))
+                val reason = aniWaveFailureMessage(failures, "No supported backup was found.")
+                val unsupported = primaryPage?.let(playback::unsupportedPlayerHosts).orEmpty()
+                val known = primaryPage?.let(playback::knownPlayerHosts).orEmpty()
+                throw ErrorLoadingException(when {
+                    unsupported.isNotEmpty() ->
+                        "This AniWave episode uses unsupported player hosts: ${unsupported.joinToString(", ")}. $reason"
+                    known.isNotEmpty() ->
+                        "This AniWave episode's frame players (${known.joinToString(", ")}) did not resolve. $reason"
+                    else -> aniWaveFailureMessage(
+                        failures, "No supported guest player is available for this AniWave episode.",
+                    )
+                })
             }
             true
         }
@@ -470,7 +477,9 @@ internal class AniWaveProvider(
             for (stream in option.streams) {
                 if (!streams.add(stream.url)) continue
                 val label = listOf("AniWave.cx", edition, stream.server, stream.quality).filter { it.isNotBlank() }.joinToString(" · ")
-                callback(newExtractorLink(name, label, stream.url, ExtractorLinkType.M3U8) {
+                callback(newExtractorLink(
+                    name, label, stream.url, if (stream.hls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO,
+                ) {
                     headers = stream.headers
                     referer = stream.referer
                     // Auto is an adaptive master. Report a resolution only when the source specifies one.
