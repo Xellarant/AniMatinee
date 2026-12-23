@@ -23,7 +23,7 @@ internal enum class AniWaveStage(val label: String) {
 internal enum class AniWaveProblem(val label: String) {
     HTTP("request rejected"), CONNECTION("connection failed"),
     DNS("hostname lookup failed"), TLS("TLS connection failed"), TIMEOUT("request timed out"),
-    INVALID("invalid response"), MISMATCH("episode or audio mismatch"),
+    ENCRYPTED("encrypted player response"), INVALID("invalid response"), MISMATCH("episode or audio mismatch"),
     UNAVAILABLE("episode or audio unavailable"), NO_SOURCES("no supported sources"),
     METADATA_MISSING("title metadata unavailable"), METADATA_ID("title metadata ID mismatch"),
 }

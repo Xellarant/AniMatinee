@@ -10,6 +10,31 @@ Maintain the 06:00 **America/Los_Angeles** schedule, including daylight-saving c
 
 Fetch current `master`, preserve existing edits and use an isolated `codex/` branch or worktree. Check documentation references, install catalogs, provider homes and supported playback paths. Complete exactly one additional bounded feature, improvement or regression guard; preserve the [established features](feature-regressions.md). Keep independent `.stream` player work tabled. Run relevant ordinary tests, commit and push complete work, integrate verified changes through master/Dev, verify changed catalog entries and never promote Stable automatically. Report failures without relabeling them as passes. Clean up task-created helpers and disposable files; preserve user files and required evidence.
 
+## Required daily promotion report
+
+Before wrapping up **every run**, including a partial or failed run, assess each plugin independently for `anmdev` → `anm`. This is routine reporting, separate from the one bounded improvement. Reserve time for it in the final 30 minutes. **Never dispatch promotion, create a promotion schedule or change Stable during maintenance.** Green is a recommendation only. Wait for explicit owner approval naming each plugin and version in a separate request. Recheck the exact signed candidate before any approved promotion.
+
+1. After Dev publication, fetch the latest master and run `python3 scripts/readiness.py --init` with the maintenance Java environment active. It writes an exclusive `docs/maintenance/readiness/YYYY-MM-DD.json` for the Los Angeles day. Resume an existing record on retries. Never count a retry twice. Keep the generated version and hash. If Dev changed, reassess the new bytes from scratch. Never transfer evidence from a different build.
+2. Fill in each plugin's checks below using `pass`, `fail` or `unknown`. Give each a nonempty `evidence` string with the source revision, run IDs or test summaries, device evidence, known exceptions, failures and next steps. Keep private URLs, tokens and headers out. Missing, skipped or inconclusive proof stays unknown. Preserve failures during retries. Only credit checks that covered that release. Do not count the nightly home probe as another maintenance run.
+3. Run `python3 scripts/readiness.py`. Include the table **and** a short explanation per plugin in the daily chat and maintenance report. Name each missing check and owner action. Commit the JSON record with the maintenance notes to master, even when some checks fail. If blocked, preserve the record and report the gap. Never infer success from missing evidence.
+
+| Field | Evidence required for a pass |
+|---|---|
+| tests | Required module suites, packaged feature contract, relevant packaging and required live checks passed. Follow the fresh Actions rules below for AniWave. |
+| home | Supported shelves load with usable items for every provider in the module. Review overnight failures. |
+| search | Search and navigation reach the right titles and episodes. |
+| metadata | Verify supported artwork, descriptions, content ratings, audience scores and main voice cast where offered. |
+| playback | Previously working sources, episode and audio matching, captions and saved bookmarks still work. Include Pluto US guest checks. For Cineverse check the established preview and website handoff for both brands and document the in-app limitation. |
+| known_issues | Document limitations and their impact. No unresolved critical issues. |
+| regressions | No new crashes, hangs, broken features, lost sources, wrong episodes or audio, or serious metadata/navigation issues against the [baseline](feature-regressions.md). |
+| google_tv | Explicit successful owner device test of this exact build covering applicable navigation, playback, seeking, resume and captions. Record failures as fail. No response means unknown. |
+
+Pre-existing gaps such as Chuhai Lips 2–8, unsupported players and graceful optional fallback failures may coexist with passing checks when required paths are independently verified. Document an external outage without declaring a regression on that basis alone. If it prevents a required check, use unknown and identify the missing proof. Keep the raw test result visible.
+
+The [readiness reporter](../scripts/readiness.py) verifies signatures, checksums, embedded identity, catalog and current build inputs. It requires at least 72 elapsed hours since publication or the end of the latest failed day, three consecutive successful Los Angeles maintenance dates on the same package, and Google TV confirmation. Device evidence persists for that package until superseded. Missing dates break the streak. A failed check stays blocked until a later pass. Yellow distinguishes gathering evidence from waiting only on Google TV. Red identifies failed checks or regressions. Green candidates can be proposed for weekly owner review. Already-Stable versions need no new promotion.
+
+The separate nightly Provider health summary reads the latest maintenance records and home reports. Before 06:00 it can use yesterday's completed record. Missing or failed home probes prevent a green recommendation. It never records a daily success or promotes anything.
+
 ## Fresh Actions evidence
 
 Use the `gh` CLI's configured repository connection. Do not put credentials in commands or reports. For each final source revision requiring live verification:

@@ -399,18 +399,12 @@ internal class AniWaveProvider(
             val (primaryPage, streams) = legacyRequest.await()
             if (!publishPrimaryWhenReady) emitLegacy(streams, emitLink)
             if (streams.isEmpty() && !hasCx) {
-                val reason = aniWaveFailureMessage(failures, "No supported backup was found.")
-                val unsupported = primaryPage?.let(playback::unsupportedPlayerHosts).orEmpty()
-                val known = primaryPage?.let(playback::knownPlayerHosts).orEmpty()
-                throw ErrorLoadingException(when {
-                    unsupported.isNotEmpty() ->
-                        "This AniWave episode uses unsupported player hosts: ${unsupported.joinToString(", ")}. $reason"
-                    known.isNotEmpty() ->
-                        "This AniWave episode's frame players (${known.joinToString(", ")}) did not resolve. $reason"
-                    else -> aniWaveFailureMessage(
-                        failures, "No supported guest player is available for this AniWave episode.",
-                    )
-                })
+                val hosts = primaryPage?.let(playback::unsupportedPlayerHosts).orEmpty()
+                    .filterNot { host -> failures.any { it.host == host && it.problem == AniWaveProblem.ENCRYPTED } }
+                throw ErrorLoadingException(if (hosts.isNotEmpty()) {
+                    val reason = aniWaveFailureMessage(failures, "No supported backup was found.")
+                    "This AniWave episode uses unsupported player hosts: ${hosts.joinToString(", ")}. $reason"
+                } else aniWaveFailureMessage(failures, "No supported guest player is available for this AniWave episode."))
             }
             true
         }

@@ -38,6 +38,24 @@ The verified catalog and MyAnimeList ID pairs are 186789 / 61023 and 192867 / 61
 
 A live check on December 22, 2026 verified R+ classifications, audience scores, Japanese voice credits and episode-one bookmarks on both series. All eight Android episodes and Chuhai episode one returned HLS playlists. Chuhai episodes 2–8 returned HTTP 404 from the supported frame host. The opt-in test reports missing playlists as failures and checks all episodes again each run. Playlist access does not confirm device decoding or the cut.
 
+### Where to check Chuhai Lips availability
+
+The [official distribution list](https://hitoduma-canchuhai.deregula.com/onair/index.html) names [OceanVeil](https://oceanveil.net/anime_titles/226) for overseas streaming. In Japan, [d Anime Store](https://animestore.docomo.ne.jp/animestore/ci_pc?workId=28018) lists all eight broadcast episodes. The publisher also links separate AnimeFesta pages for the [broadcast](https://animefesta.iowl.jp/titles/1683) and [full](https://animefesta.iowl.jp/titles/1684) editions. Region, subscription and subtitle availability vary. These are external viewing options. No guest playlist was verified there.
+
+### MegaPlay and VidCloud compatibility
+
+[CineStream in CSX](https://github.com/SaurabhKaperwan/CSX/blob/13903aa1c788a5cdd725b88d38bf2b9c1565a134/CineStream/src/main/kotlin/com/megix/Extractors.kt#L1251-L1340) registers an extractor for the exact MegaPlay host. Its HLS path expects a direct `sources.file` value.
+
+[OpenVids](https://github.com/Stormunblessed/eng-ext/blob/1e8e836853de2260aac45ba346b2feb79eda37b1/VidstreamBundle/src/main/kotlin/com/lagradost/OpenVidsProvider.kt#L102-L112) uses a video code issued by its server list for membed.net. [Sflix](https://github.com/Stormunblessed/eng-ext/blob/1e8e836853de2260aac45ba346b2feb79eda37b1/SflixProvider/src/main/kotlin/com/lagradost/SflixProvider.kt#L329-L365) resolves a server ID to a player link. AniWave's vidcloud.se URL supplies a MyAnimeList series ID, episode and audio. None of these values identifies a video in the other services.
+
+AniWave accepts a plain JSON source list in the Sflix format if the advertised VidCloud frame returns one. It accepts HTTPS HLS playlists and captions, ignores arbitrary HTML and preserves HTTP failures. The source list parser was tested with fixtures. The seven VidCloud frames for Chuhai episodes 2–8 returned HTTP 403 in the cloud environment, so the live response format remains unknown.
+
+After native streams fail, AniWave tries registered CloudStream extractors only for exact MegaPlay, VidCloud or ani.pm catalog frames matching the series ID, episode and audio. VidCloud requires a known MyAnimeList ID. The pinned host has no matching extractor for these three domains. Opaque archive IDs and GotakuPlay frames are excluded.
+
+For a matched MegaPlay catalog frame, AniWave can also read an explicit HTTPS HLS playlist and caption tracks directly. It preserves the player headers and reports encrypted-only responses without logging their contents. An embed opened without a referring page can display an error code of 410 inside HTTP 200 even when the player exists.
+
+The opt-in `chuhaiSearchToSubbedPlaylists` check reached MegaPlay for episodes 2–8. All seven returned encrypted responses without a direct playlist. The strm.cx frames returned HTTP 404. Episode 1 and the old bookmark returned playlists. The live check stays red until all eight work.
+
 ## Reported MegaPlay failures (historical)
 
 The user reported **No Links Found** after selecting **Start watching** in CloudStream 4.9.1 with AniWave v164 for these titles:

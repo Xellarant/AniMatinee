@@ -80,13 +80,16 @@ internal class AniWaveCxPlayback private constructor(
         val replies = coroutineScope {
             listOf(initial) + alternatives.map { code -> async { player(code) } }.awaitAll()
         }
+        val alternativesByUrl = linkedMapOf<String, AniWaveRegisteredPlayer>()
         val streams = mutableListOf<AniWaveCxStream>()
         val failures = mutableListOf<AniWaveFailure>()
         val captions = linkedMapOf<String, Pair<AniWaveCxSubtitle, String>>()
         for (result in replies) {
             result.failure?.let(failures::add)
             val reply = result.fields ?: continue
-            val resolved = options(reply, servers, mediaId, episode, audio)
+            val resolved = options(reply, servers, mediaId, episode, audio) { frame, player ->
+                alternativesByUrl[frame] = player
+            }
             failures += resolved.failures
             val links = resolved.streams
             val label = links.firstOrNull()?.server ?: continue
@@ -97,6 +100,14 @@ internal class AniWaveCxPlayback private constructor(
                 val url = deliveryUrl(track.text(1), reply.origin) ?: continue
                 val language = track.text(2)?.takeIf(String::isNotBlank) ?: track.text(3)?.takeIf(String::isNotBlank)
                 if (language != null && url !in captions) captions[url] = AniWaveCxSubtitle(url, language) to label
+            }
+        }
+        if (streams.isEmpty()) {
+            for (player in alternativesByUrl.values) player.resolve()?.let { return it }
+            for (player in alternativesByUrl.values) {
+                val result = player.directSources() ?: continue
+                if (result.streams.isNotEmpty()) return result
+                failures.addAll(0, result.failures)
             }
         }
         // Different players can offer different translations under the same language label.
@@ -135,7 +146,10 @@ internal class AniWaveCxPlayback private constructor(
         if (entry.text(3) == audio && entry.number(4) == 1L && entry.text(5) in setOf("hls", "frame")) code to label else null
     }.toMap()
 
-    private suspend fun options(reply: Fields, servers: Map<String, String>, id: Int, episode: Int, audio: String): AniWaveCxOptions {
+    private suspend fun options(
+        reply: Fields, servers: Map<String, String>, id: Int, episode: Int, audio: String,
+        rememberFrame: (String, AniWaveRegisteredPlayer) -> Unit = { _, _ -> },
+    ): AniWaveCxOptions {
         if (reply.number(1) != 1L) return AniWaveCxOptions(failures = listOf(failure(AniWaveProblem.UNAVAILABLE, reply.origin)))
         val native = reply.nativeStreams(servers)
         if (reply.text(11) != "frame") return AniWaveCxOptions(native,
@@ -147,6 +161,11 @@ internal class AniWaveCxPlayback private constructor(
         for (source in reply.messages(6)) {
             if (source.text(4) != "frame") continue
             val frame = source.text(1) ?: continue
+            val player = AniWaveRegisteredPlayer.match(frame, reply.origin, id, episode, audio)
+            if (player != null) {
+                rememberFrame(frame, player)
+                continue
+            }
             val result = frames.resolve(frame, id, episode, audio, label)
             sources += result.streams
             tracks += result.subtitles
@@ -234,16 +253,14 @@ private suspend fun postGuestRequestAt(bytes: ByteArray, endpoint: String): AniW
 
 private suspend fun getGuestFrame(url: String): String = getGuestPage(url, "https://aniwave.cx/", AniWaveStage.FRAME)
 
-private suspend fun getGuestFrameAt(url: String, referer: String): String =
-    getGuestPage(url, referer, AniWaveStage.FRAME)
-
-private suspend fun getGuestPage(url: String, referer: String, stage: AniWaveStage): String = aniWaveFetch(stage, url) {
+internal suspend fun getGuestPage(url: String, referer: String, stage: AniWaveStage, ajax: Boolean = false): String = aniWaveFetch(stage, url) {
     fun invalid(): Nothing = throw AniWaveRequestException(AniWaveFailure.at(stage, url, AniWaveProblem.INVALID))
     val origin = URI(url)
     var current = url
     repeat(4) {
         val request = Request.Builder().url(current).header("User-Agent", ANIWAVE_BROWSER_USER_AGENT)
-            .header("Referer", referer).build()
+            .header("Referer", referer)
+            .apply { if (ajax) header("X-Requested-With", "XMLHttpRequest") }.build()
         val result = guestClient.newCall(request).readGuestBody { response ->
             if (response.code in setOf(301, 302, 303, 307, 308)) {
                 (response.header("Location") ?: invalid()) to null
