@@ -22,7 +22,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 internal data class AniWaveCxStream(
     val url: String, val server: String, val quality: String,
-    val headers: Map<String, String> = emptyMap(), val referer: String = "",
+    val headers: Map<String, String> = emptyMap(), val referer: String = "", val hls: Boolean = true,
 )
 internal data class AniWaveCxSubtitle(
     val url: String, val language: String, val headers: Map<String, String> = emptyMap(),
@@ -36,18 +36,26 @@ internal data class AniWaveCxOptions(
 @Suppress("UNUSED_PARAMETER") // Keep the provider's title/MAL hint callback signature compatible.
 internal class AniWaveCxPlayback private constructor(
     getFrame: suspend (String) -> String,
+    fetchFrame: suspend (String, String) -> String,
     private val transport: AniWavePlayerTransport,
 ) {
-    constructor() : this(::getGuestFrame, AniWavePlayerTransport(::postGuestRequest))
+    constructor() : this(::getGuestFrame, ::getGuestFrameAt, AniWavePlayerTransport(::postGuestRequest))
 
     constructor(
         getFrame: suspend (String) -> String = ::getGuestFrame,
         origin: URI = site,
         post: suspend (ByteArray) -> ByteArray,
-    ) : this(getFrame, AniWavePlayerTransport { AniWavePlayerResponse(post(it), origin) })
+    ) : this(getFrame, { url, _ -> getFrame(url) }, AniWavePlayerTransport { AniWavePlayerResponse(post(it), origin) })
+
+    constructor(
+        getFrame: suspend (String) -> String = ::getGuestFrame,
+        origin: URI = site,
+        post: suspend (ByteArray) -> ByteArray,
+        fetchFrame: suspend (String, String) -> String,
+    ) : this(getFrame, fetchFrame, AniWavePlayerTransport { AniWavePlayerResponse(post(it), origin) })
 
     private val requests = Semaphore(3)
-    private val frames = AniWaveFramePlayback(getFrame)
+    private val frames = AniWaveFramePlayback(getFrame, fetchFrame)
 
     // A catalog check uses only the initial player reply. Playback resolves fresh links and mirrors.
     suspend fun hasDub(mediaId: Int, episode: Int, titleHint: String): Boolean {
@@ -225,6 +233,9 @@ private suspend fun postGuestRequestAt(bytes: ByteArray, endpoint: String): AniW
 }
 
 private suspend fun getGuestFrame(url: String): String = getGuestPage(url, "https://aniwave.cx/", AniWaveStage.FRAME)
+
+private suspend fun getGuestFrameAt(url: String, referer: String): String =
+    getGuestPage(url, referer, AniWaveStage.FRAME)
 
 private suspend fun getGuestPage(url: String, referer: String, stage: AniWaveStage): String = aniWaveFetch(stage, url) {
     fun invalid(): Nothing = throw AniWaveRequestException(AniWaveFailure.at(stage, url, AniWaveProblem.INVALID))
