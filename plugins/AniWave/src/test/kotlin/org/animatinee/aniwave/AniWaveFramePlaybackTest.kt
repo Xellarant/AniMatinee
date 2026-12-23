@@ -42,6 +42,21 @@ class AniWaveFramePlaybackTest {
             message(5, text(1, "vm") + text(2, "Vidstream-1") + text(3, audio) + byteArrayOf(32, 1) + text(5, "frame")) +
             message(6, text(1, url) + text(2, "Auto") + text(4, "frame")) + text(11, "frame")
 
+    private fun megaPage(id: String = "123") = """
+        <div data-id="$id"></div>
+        <script>const route = "/stream/getSourcesNew"; /* getSources AES-CBC */</script>
+    """.trimIndent()
+
+    private fun encrypted(value: String): String {
+        val key = "i?LMTAx0Q6,:}50U".toByteArray(StandardCharsets.UTF_8).copyOf(32)
+        val iv = "W0;27ToaUpl_P%'c".toByteArray(StandardCharsets.UTF_8).copyOf(16)
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(
+            cipher.doFinal(value.toByteArray(StandardCharsets.UTF_8)),
+        )
+    }
+
     @Test fun catalogDelegatesOnlyMatchingFramesToInstalledPlayer() = runBlocking<Unit> {
         val embed = "https://megaplay.buzz/stream/ani/186789/2/sub"
         var calls = 0
