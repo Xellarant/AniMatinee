@@ -10,7 +10,7 @@ The shared [EstablishedFeaturesTest](../tests/contract/kotlin/org/animatinee/che
 
 The contract also preserves English metadata, home-page support and each provider's established content types. It detects missing/duplicate providers and missing/duplicate or renamed required shelves, including changes to their saved data keys. Required entries are a minimum; additional providers, categories and content types do not fail the contract. New production modules need an explicit baseline; only the disposable CI SmokeProvider is exempt.
 
-The nightly health workflow also runs `org.animatinee.checks.LiveFrameHostCheck` for the AniWave frame-player registry in [`AniWavePlayerHosts.kt`](../plugins/AniWave/src/main/kotlin/org/animatinee/aniwave/AniWavePlayerHosts.kt). It probes every registered host without following redirects and writes `frame-hosts.json` beside the provider `report.json`; a 200 through 499 response counts as reachable. The `scripts/health.py reconcile` command still reads `report.json` only.
+The nightly health workflow also runs `org.animatinee.checks.LiveFrameHostCheck` for the AniWave frame-player registry in [`AniWavePlayerHosts.kt`](../plugins/AniWave/src/main/kotlin/org/animatinee/aniwave/AniWavePlayerHosts.kt). It uses a separate list of nine hosts that currently omits the registered `vidcloud.se`. It probes those hosts without following redirects and writes `frame-hosts.json` beside the provider `report.json`; a 200 through 499 response counts as reachable. The `scripts/health.py reconcile` command still reads `report.json` only.
 
 The independent [AniWaveEstablishedBehaviorTest](../plugins/AniWave/src/test/kotlin/org/animatinee/aniwave/AniWaveEstablishedBehaviorTest.kt) exercises user journeys with offline fixtures:
 
