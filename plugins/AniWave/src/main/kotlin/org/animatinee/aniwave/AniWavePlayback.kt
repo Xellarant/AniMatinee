@@ -84,9 +84,17 @@ internal class AniWavePlayback(private val get: suspend (String) -> String) {
     }
 
     fun unsupportedPlayerHosts(episode: Document): List<String> {
+        return playerHosts(episode).filterNot(::isFrameHost)
+    }
+
+    fun knownPlayerHosts(episode: Document): List<String> {
+        return playerHosts(episode).filter(::isFrameHost)
+    }
+
+    private fun playerHosts(episode: Document): List<String> {
         val location = httpsUri(episode.location()) ?: return emptyList()
         return embeddedPlayers(episode, location).keys.map { URI(it) }
-            .filterNot(::isBloggerPlayer).map { it.host }.distinct().sorted().take(4)
+            .filterNot(::isBloggerPlayer).mapNotNull { it.host }.distinct().sorted().take(4)
     }
 
     private fun isBloggerPlayer(uri: URI) = uri.host == "www.blogger.com" && uri.rawPath == "/video.g"

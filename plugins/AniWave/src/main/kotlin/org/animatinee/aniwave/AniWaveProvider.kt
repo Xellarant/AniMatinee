@@ -401,9 +401,13 @@ internal class AniWaveProvider(
             if (streams.isEmpty() && !hasCx) {
                 val hosts = primaryPage?.let(playback::unsupportedPlayerHosts).orEmpty()
                     .filterNot { host -> failures.any { it.host == host && it.problem == AniWaveProblem.ENCRYPTED } }
+                val frameHosts = primaryPage?.let(playback::knownPlayerHosts).orEmpty()
                 throw ErrorLoadingException(if (hosts.isNotEmpty()) {
                     val reason = aniWaveFailureMessage(failures, "No supported backup was found.")
                     "This AniWave episode uses unsupported player hosts: ${hosts.joinToString(", ")}. $reason"
+                } else if (frameHosts.isNotEmpty()) {
+                    val reason = aniWaveFailureMessage(failures, "No supported backup was found.")
+                    "This AniWave episode's frame players (${frameHosts.joinToString(", ")}) did not resolve. $reason"
                 } else aniWaveFailureMessage(failures, "No supported guest player is available for this AniWave episode."))
             }
             true
@@ -471,7 +475,9 @@ internal class AniWaveProvider(
             for (stream in option.streams) {
                 if (!streams.add(stream.url)) continue
                 val label = listOf("AniWave.cx", edition, stream.server, stream.quality).filter { it.isNotBlank() }.joinToString(" · ")
-                callback(newExtractorLink(name, label, stream.url, ExtractorLinkType.M3U8) {
+                callback(newExtractorLink(
+                    name, label, stream.url, if (stream.hls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO,
+                ) {
                     headers = stream.headers
                     referer = stream.referer
                     // Auto is an adaptive master. Report a resolution only when the source specifies one.
