@@ -90,3 +90,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/health.py reconcile
+      - name: Read the published catalogs and their history
+        if: always() && !cancelled()
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: builds
+          path: published
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Report promotion readiness without promoting
+        if: always() && !cancelled()
+        env:
+          PLUGIN_SIGNING_CERT_SHA256: ${{ vars.PLUGIN_SIGNING_CERT_SHA256 }}
+        run: python3 scripts/readiness.py --builds published --nightly reports >> "$GITHUB_STEP_SUMMARY"
