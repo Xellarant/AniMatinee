@@ -7,17 +7,31 @@ import java.net.URL
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.animatinee.aniwave.frameHosts
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class LiveFrameHostCheck {
+    // Keep this list aligned with the provider's registered frame hosts. The
+    // shared health tests compile against every provider, including minimal
+    // release-smoke fixtures that do not include the AniWave module.
+    private val registeredHosts = listOf(
+        "strm.cx" to "strm.cx",
+        "megaplay.buzz" to "MegaPlay",
+        "megaplays.se" to "MegaPlay",
+        "vidwish.live" to "MegaPlay",
+        "vidtube.site" to "MegaPlay",
+        "vidcloud.co" to "VidCloud",
+        "vidcloud.stream" to "VidCloud",
+        "vidcloud.pro" to "VidCloud",
+        "videostr.net" to "VidCloud",
+    )
+
     @Test(timeout = 300_000)
     fun everyRegisteredFrameHostIsReachable() {
         val output = System.getenv("ANIMATINEE_HEALTH_DIR")
         assumeTrue("Live checks run in the nightly workflow", !output.isNullOrBlank())
-        val results = frameHosts().map { (host, label) ->
+        val results = registeredHosts.map { (host, label) ->
             val result = try {
                 runBlocking { withTimeout(12_000L) { probe(host) } }
             } catch (_: TimeoutCancellationException) {
