@@ -12,7 +12,7 @@ import org.junit.Test
 
 class AniWaveUnsupportedPlayerTest {
     @Test
-    fun reportedTitlesIdentifyMegaPlayWithoutRequestingItsPlayer() {
+    fun knownFrameHostsReportAResolutionGapWithoutRequestingTheirPlayer() {
         for (slug in listOf(
             "does-it-count-if-you-lose-your-innocence-to-an-android-uncensored",
             "chuhai-lips-uncensored",
@@ -32,7 +32,7 @@ class AniWaveUnsupportedPlayerTest {
                 }
             }
             assertEquals(
-                "This AniWave episode uses unsupported player hosts: megaplay.buzz. No supported backup was found.",
+                "This AniWave episode's frame players (megaplay.buzz) did not resolve. No supported backup was found.",
                 failure.message,
             )
         }
@@ -48,7 +48,8 @@ class AniWaveUnsupportedPlayerTest {
                 <option value="%%%">Malformed</option></select>
         """, "https://aniwave.si/example-episode-1-english-subbed/")
         val playback = AniWavePlayback { error("Diagnostics must not fetch players") }
-        assertEquals(listOf("backup.example", "megaplay.buzz"), playback.unsupportedPlayerHosts(page))
+        assertEquals(listOf("backup.example"), playback.unsupportedPlayerHosts(page))
+        assertEquals(listOf("megaplay.buzz"), playback.knownPlayerHosts(page))
         for (url in listOf(
             "https://www.blogger.com/video.g?token=private",
             "https://user:private@megaplay.buzz/embed",
