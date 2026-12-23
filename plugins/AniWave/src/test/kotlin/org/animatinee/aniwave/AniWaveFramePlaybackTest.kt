@@ -2,8 +2,14 @@
 package org.animatinee.aniwave
 
 import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
@@ -29,6 +35,21 @@ class AniWaveFramePlaybackTest {
         byteArrayOf(8, 1, 16, episode.toByte()) + text(3, audio) + text(4, "vm") +
             message(5, text(1, "vm") + text(2, "Vidstream-1") + text(3, audio) + byteArrayOf(32, 1) + text(5, "frame")) +
             message(6, text(1, url) + text(2, "Auto") + text(4, "frame")) + text(11, "frame")
+
+    private fun megaPage(id: String = "123") = """
+        <div data-id="$id"></div>
+        <script>const route = "/stream/getSourcesNew"; /* getSources AES-CBC */</script>
+    """.trimIndent()
+
+    private fun encrypted(value: String): String {
+        val key = "i?LMTAx0Q6,:}50U".toByteArray(StandardCharsets.UTF_8).copyOf(32)
+        val iv = "W0;27ToaUpl_P%'c".toByteArray(StandardCharsets.UTF_8).copyOf(16)
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(
+            cipher.doFinal(value.toByteArray(StandardCharsets.UTF_8)),
+        )
+    }
 
     @Test fun protobufFrameResponseResolvesPlainPublishedHlsAndCaptions() = runBlocking<Unit> {
         var posts = 0
@@ -91,5 +112,95 @@ class AniWaveFramePlaybackTest {
             reply(audio = "dub", url = dubFrame)
         }
         assertTrue(resolver.hasDub(21, 1, ""))
+    }
+
+    @Test fun megaPlayPrefersPlainSourcesAndSendsThePlayerReferer() = runBlocking<Unit> {
+        val player = "https://megaplay.buzz/stream/s-2/123/sub?token=private"
+        val calls = mutableListOf<String>()
+        val resolver = AniWaveFramePlayback(
+            get = { megaPage() },
+            fetch = { url, referer ->
+                calls += "$url|$referer"
+                """{"sources":{"file":"https://cdn.test/mega.m3u8"},"enc":"not decryptable"}"""
+            },
+        )
+        val result = resolver.resolve(player, 21, 1, "sub", "MegaPlay")
+        assertEquals("https://cdn.test/mega.m3u8", result.streams.single().url)
+        assertTrue(result.streams.single().hls)
+        assertTrue(calls.single().contains("id=123&id=123&type=sub"))
+        assertTrue(calls.single().endsWith("|$player"))
+    }
+
+    @Test fun megaPlayDecryptsEncryptedSourcesAndFallsBackToLegacyMp4() = runBlocking<Unit> {
+        val player = "https://megaplay.buzz/stream/s-2/123/dub"
+        val calls = mutableListOf<String>()
+        val encryptedResponse = """{"enc":"${encrypted("""{"file":"https://cdn.test/encrypted.m3u8"}""")}"}"""
+        val resolver = AniWaveFramePlayback(
+            get = { megaPage() },
+            fetch = { url, _ ->
+                calls += url
+                encryptedResponse
+            },
+        )
+        val result = resolver.resolve(player, 21, 1, "dub", "MegaPlay")
+        assertEquals("https://cdn.test/encrypted.m3u8", result.streams.single().url)
+        assertTrue(result.streams.single().hls)
+        assertTrue(calls.first().contains("getSourcesNew"))
+    }
+
+    @Test fun megaPlayFallsBackToLegacyRouteWithAnMp4() = runBlocking<Unit> {
+        val player = "https://megaplay.buzz/stream/s-2/123/dub"
+        val calls = mutableListOf<String>()
+        val result = AniWaveFramePlayback(
+            get = { megaPage() },
+            fetch = { url, _ ->
+                calls += url
+                if (url.toHttpUrl().encodedPath.endsWith("New")) """{"enc":"too-short"}"""
+                else """{"sources":{"file":"https://cdn.test/video.mp4"}}"""
+            },
+        ).resolve(player, 21, 1, "dub", "MegaPlay")
+        assertEquals("https://cdn.test/video.mp4", result.streams.single().url)
+        assertTrue(!result.streams.single().hls)
+        assertTrue(calls.last().contains("getSources"))
+    }
+
+    @Test fun undecryptableMegaPlayPayloadBecomesFrameFailure() = runBlocking<Unit> {
+        val result = AniWaveFramePlayback(
+            get = { megaPage() },
+            fetch = { _, _ -> """{"enc":"too-short"}""" },
+        ).resolve("https://megaplay.buzz/stream/s-2/123/sub", 21, 1, "sub", "MegaPlay")
+        assertTrue(result.streams.isEmpty())
+        assertEquals(AniWaveStage.FRAME, result.failures.single().stage)
+    }
+
+    @Test fun vidCloudUsesBothNonceShapesAndKeepsPlayerReferer() = runBlocking<Unit> {
+        val player = "https://vidcloud.co/embed/123"
+        for (nonce in listOf("a".repeat(48), listOf("b".repeat(16), "c".repeat(16), "d".repeat(16)).joinToString(""))) {
+            val page = """<div id="episode-player" data-id="file-123"></div><script>$nonce</script>"""
+            var request = ""
+            var referer = ""
+            val result = AniWaveFramePlayback(
+                get = { page },
+                fetch = { url, from ->
+                    request = url
+                    referer = from
+                    """{"sources":{"file":"https://cdn.test/video.m3u8"}}"""
+                },
+            ).resolve(player, 21, 1, "sub", "VidCloud")
+            assertEquals("https://cdn.test/video.m3u8", result.streams.single().url)
+            assertTrue(request.contains("_k=$nonce"))
+            assertEquals(player, referer)
+        }
+    }
+
+    @Test fun frameSubrequestCancellationPropagates() {
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                AniWaveFramePlayback(
+                    get = { megaPage() },
+                    fetch = { _, _ -> throw CancellationException("closed") },
+                ).resolve("https://megaplay.buzz/stream/s-2/123/sub", 21, 1, "sub", "MegaPlay")
+            }
+        }
     }
 }
