@@ -21,6 +21,12 @@ class AniWaveCatalogLiveTest {
         assertFalse("Genre filters returned the same generic list", shelf("Ecchi") == shelf("Erotica"))
     }
 
+    @Test(timeout = 180_000) fun aniListIdSearchFindsDeathNote() = live {
+        val result = AniWaveProvider().search("al 1535").single()
+        assertTrue("Unexpected title for 1535", result.name.equals("Death Note", ignoreCase = true))
+        assertTrue("Unexpected catalog identity", result.url == "https://aniwave.cx/watch/death-note-1535/ep-1")
+    }
+
     @Test(timeout = 180_000) fun homeWidgetsReturnTitledItems() = live {
         val widgets = AniWaveCxShelf.entries.filter { it.tab != null }
         val required = setOf("English Dubbed", "Trending on AniWave.cx", "Recently Subbed on AniWave.cx")

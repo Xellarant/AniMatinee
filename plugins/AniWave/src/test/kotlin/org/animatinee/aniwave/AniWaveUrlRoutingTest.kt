@@ -195,6 +195,44 @@ class AniWaveUrlRoutingTest {
         assertTrue(offline.search("$streamUrl?next=77").isEmpty())
     }
 
+    @Test fun aniListSearchUsesOnlyTheExactCatalogRecordWithoutAutocomplete() = runBlocking<Unit> {
+        val requests = mutableListOf<String>()
+        val provider = AniWaveProvider(
+            get = { url -> requests.add(url); cxDetail() },
+            postJson = { _, _ -> throw AssertionError("Unexpected autocomplete") },
+        )
+        for (term in listOf(" al 77 ", "AL:77", "anilist 77", "AniList: 77",
+            "https://anilist.co/anime/77", "https://anilist.co/anime/77/Wrong-Title/")) {
+            requests.clear()
+            val result = provider.search(term).single()
+            assertEquals(listOf("https://aniwave.cx/api-proxy/info/77?source=anilist"), requests)
+            assertEquals("Example", result.name)
+            assertEquals(cxUrl, result.url)
+        }
+        assertTrue(provider(detail = cxDetail(id = 78)).search("al 77").isEmpty())
+    }
+
+    @Test fun invalidAniListIdsAndForeignLinksMakeNoRequests() = runBlocking<Unit> {
+        val offline = AniWaveProvider({ throw AssertionError("Unexpected GET") },
+            { _, _ -> throw AssertionError("Unexpected POST") })
+        for (term in listOf("al 0", "anilist:2147483648", "https://anilist.co/manga/77",
+            "https://anilist.co.invalid/anime/77", "https://user@anilist.co/anime/77",
+            "http://anilist.co/anime/77", "https://anilist.co/anime/77/episodes/1",
+            "https://anilist.co/anime/77?other=78", "https://anilist.co/anime/77#dub")) {
+            assertTrue(term, offline.search(term).isEmpty())
+        }
+    }
+
+    @Test fun numbersAndNamesRemainTextSearchTerms() = runBlocking<Unit> {
+        val provider = AniWaveProvider(
+            get = { throw AssertionError("Unexpected GET") },
+            postJson = { _, _ -> """{"data":{"Page":{"media":[${cxCard()}]}}}""" },
+        )
+        for (term in listOf("86", "Al Capone", "Initial D")) {
+            assertEquals(cxUrl, provider.search(term).single().url)
+        }
+    }
+
     @Test fun pastedSiTitleAndEpisodeUrlsStayInTheOriginalCatalog() = runBlocking<Unit> {
         val titleUrl = "https://aniwave.si/series/example/"
         val episodeUrl = "https://aniwave.si/example-episode-1-english-subbed/"
