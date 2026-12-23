@@ -59,7 +59,7 @@ jobs:
       - name: Run the live provider home page check
         env:
           ANIMATINEE_HEALTH_DIR: ${{ runner.temp }}/health-results
-        run: bash gradlew --no-daemon "-PaniMatineeModules=$MODULE" ":${MODULE}:testDebugUnitTest" --tests org.animatinee.checks.LiveHomePageCheck --rerun
+        run: bash gradlew --no-daemon "-PaniMatineeModules=$MODULE" ":${MODULE}:testDebugUnitTest" --tests org.animatinee.checks.LiveHomePageCheck --tests org.animatinee.checks.LiveFrameHostCheck --rerun
       - name: Upload completed probe report
         if: always() && !cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

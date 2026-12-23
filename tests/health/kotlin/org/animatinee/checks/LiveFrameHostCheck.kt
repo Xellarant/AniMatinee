@@ -31,6 +31,7 @@ class LiveFrameHostCheck {
     fun everyRegisteredFrameHostIsReachable() {
         val output = System.getenv("ANIMATINEE_HEALTH_DIR")
         assumeTrue("Live checks run in the nightly workflow", !output.isNullOrBlank())
+        assumeTrue("Frame host checks run with the AniWave module", System.getenv("MODULE") == "AniWave")
         val results = registeredHosts.map { (host, label) ->
             val result = try {
                 runBlocking { withTimeout(12_000L) { probe(host) } }
