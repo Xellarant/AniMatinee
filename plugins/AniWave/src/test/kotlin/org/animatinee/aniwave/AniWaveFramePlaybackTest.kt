@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.animatinee.aniwave
 
+import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.utils.ExtractorApi
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.extractorApis
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -29,6 +35,31 @@ class AniWaveFramePlaybackTest {
         byteArrayOf(8, 1, 16, episode.toByte()) + text(3, audio) + text(4, "vm") +
             message(5, text(1, "vm") + text(2, "Vidstream-1") + text(3, audio) + byteArrayOf(32, 1) + text(5, "frame")) +
             message(6, text(1, url) + text(2, "Auto") + text(4, "frame")) + text(11, "frame")
+
+    @Test fun catalogDelegatesOnlyMatchingFramesToInstalledPlayer() = runBlocking<Unit> {
+        val embed = "https://megaplay.buzz/stream/ani/186789/2/sub"
+        var calls = 0
+        val api = object : ExtractorApi() {
+            override val mainUrl = "https://megaplay.buzz"
+            override val name = "Test player"
+            override val requiresReferer = true
+            override suspend fun getUrl(url: String, referer: String?, subtitleCallback: (SubtitleFile) -> Unit,
+                                        callback: (ExtractorLink) -> Unit) {
+                calls++
+                assertEquals(embed, url)
+                callback(newExtractorLink(name, name, media, ExtractorLinkType.M3U8))
+            }
+        }
+        extractorApis.add(api)
+        try {
+            val playback = AniWaveCxPlayback(getFrame = { error("Unexpected fetch") }) { reply(episode = 2, url = embed) }
+            assertTrue(playback.resolve(186789, 3, false, "").streams.isEmpty())
+            assertEquals(media, playback.resolve(186789, 2, false, "").streams.single().url)
+            assertEquals(1, calls)
+        } finally {
+            extractorApis.remove(api)
+        }
+    }
 
     @Test fun protobufFrameResponseResolvesPlainPublishedHlsAndCaptions() = runBlocking<Unit> {
         var posts = 0
