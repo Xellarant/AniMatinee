@@ -34,7 +34,7 @@ internal data class AniWaveCxOptions(
 )
 
 @Suppress("UNUSED_PARAMETER") // Keep the provider's title/MAL hint callback signature compatible.
-internal class AniWaveCxPlayback private constructor(
+internal class AniWaveCxPlayback internal constructor(
     getFrame: suspend (String) -> String,
     fetchFrame: suspend (String, String) -> String,
     private val transport: AniWavePlayerTransport,
