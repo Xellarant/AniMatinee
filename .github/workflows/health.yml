@@ -1,20 +1,31 @@
 name: Provider health
 
+run-name: ${{ inputs.frames_only && format('AniWave frame hosts {0}', inputs.maintenance_run) || 'Provider health' }}
+
 on:
   schedule:
     - cron: '23 9 * * *'
   workflow_dispatch:
+    inputs:
+      frames_only:
+        description: Check AniWave frame hosts without provider homes or issue updates
+        type: boolean
+        default: false
+      maintenance_run:
+        description: Correlation UUID for a frame check
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: nightly-provider-health
+  group: ${{ inputs.frames_only && github.run_id || 'nightly-provider-health' }}
   cancel-in-progress: false
 
 jobs:
   discover:
-    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    if: inputs.frames_only || github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     outputs:
       modules: ${{ steps.discover.outputs.modules }}
@@ -24,7 +35,11 @@ jobs:
           persist-credentials: false
       - id: discover
         run: |
-          modules=$(python3 scripts/health.py discover)
+          if [[ "${{ inputs.frames_only }}" == true ]]; then
+            modules='["AniWave"]'
+          else
+            modules=$(python3 scripts/health.py discover)
+          fi
           echo "modules=$modules" >> "$GITHUB_OUTPUT"
           if [[ "$modules" == "[]" ]]; then
             echo "No merged provider modules to check." >> "$GITHUB_STEP_SUMMARY"
@@ -56,10 +71,32 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           cache-read-only: true
-      - name: Run the live provider home page check
+      - name: Check VidCloud DNS and HTTPS independently
+        if: inputs.frames_only
+        run: |
+          for host in vidcloud.stream vidcloud.pro; do
+            dns=unresolved
+            if timeout 10 getent ahosts "$host" > /dev/null; then dns=resolved; fi
+            rc=0
+            status=$(curl -q -s --max-time 14 --connect-timeout 8 --max-filesize 524288 -o /dev/null -w 'connect=%{http_connect} http=%{http_code}' "https://$host/") || rc=$?
+            echo "::notice::VidCloud $host dns=$dns curl=$rc $status"
+          done
+      - name: Run live provider checks
         env:
           ANIMATINEE_HEALTH_DIR: ${{ runner.temp }}/health-results
-        run: bash gradlew --no-daemon "-PaniMatineeModules=$MODULE" ":${MODULE}:testDebugUnitTest" --tests org.animatinee.checks.LiveHomePageCheck --tests org.animatinee.checks.LiveFrameHostCheck --rerun
+        run: |
+          filters=()
+          if [[ "${{ inputs.frames_only }}" != true ]]; then
+            filters+=(--tests org.animatinee.checks.LiveHomePageCheck)
+          fi
+          if [[ "$MODULE" == AniWave ]]; then
+            filters+=(--tests org.animatinee.checks.LiveFrameHostCheck)
+          fi
+          bash gradlew --no-daemon "-PaniMatineeModules=$MODULE" ":${MODULE}:testDebugUnitTest" "${filters[@]}" --rerun
+      - name: Report JVM frame host results
+        if: always() && !cancelled() && matrix.module == 'AniWave'
+        run: |
+          jq -er '.[] | "::notice::Frame \(.host) JVM=\(.status // .failure) passed=\(.passed)"' "$RUNNER_TEMP/health-results/frame-hosts.json"
       - name: Upload completed probe report
         if: always() && !cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -71,7 +108,7 @@ jobs:
 
   report:
     needs: [discover, probe]
-    if: always() && !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.modules != '[]'
+    if: always() && !cancelled() && !inputs.frames_only && needs.discover.result == 'success' && needs.discover.outputs.modules != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
