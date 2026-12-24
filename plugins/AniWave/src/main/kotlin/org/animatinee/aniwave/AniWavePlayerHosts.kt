@@ -15,8 +15,7 @@ internal enum class AniWaveFrameKind(val label: String) {
             "strm.cx" to STRM_CX,
             "megaplay.buzz" to MEGA_PLAY, "megaplays.se" to MEGA_PLAY,
             "vidwish.live" to MEGA_PLAY, "vidtube.site" to MEGA_PLAY,
-            "vidcloud.se" to VID_CLOUD, "vidcloud.co" to VID_CLOUD, "vidcloud.stream" to VID_CLOUD,
-            "vidcloud.pro" to VID_CLOUD, "videostr.net" to VID_CLOUD,
+            "vidcloud.se" to VID_CLOUD, "vidcloud.co" to VID_CLOUD, "videostr.net" to VID_CLOUD,
         )
 
         fun of(host: String): AniWaveFrameKind? = HOSTS[host]

@@ -44,6 +44,8 @@ The [official distribution list](https://hitoduma-canchuhai.deregula.com/onair/i
 
 ### MegaPlay and VidCloud compatibility
 
+On 24 December 2026 the cloud proxy denied CONNECT for `vidcloud.stream` and `vidcloud.pro`. [GitHub Actions](https://github.com/Xellarant/AniMatinee/actions/runs/51558949591/job/159349201263) independently reported DNS failure for both (curl exit 6 and JVM `UnknownHostException`). Google Public DNS and Cloudflare returned NXDOMAIN. AniWave rejects both names before fetching a frame. Do not substitute a different host for a player URL. Recheck ownership and matching frame behavior before trusting either name again. The same runner reached `vidcloud.se` (403), `vidcloud.co` (302) and `videostr.net` (200). Root status alone cannot establish playback.
+
 [CineStream in CSX](https://github.com/SaurabhKaperwan/CSX/blob/13903aa1c788a5cdd725b88d38bf2b9c1565a134/CineStream/src/main/kotlin/com/megix/Extractors.kt#L1251-L1340) registers an extractor for the exact MegaPlay host. Its HLS path expects a direct `sources.file` value.
 
 [OpenVids](https://github.com/Stormunblessed/eng-ext/blob/1e8e836853de2260aac45ba346b2feb79eda37b1/VidstreamBundle/src/main/kotlin/com/lagradost/OpenVidsProvider.kt#L102-L112) uses a video code issued by its server list for membed.net. [Sflix](https://github.com/Stormunblessed/eng-ext/blob/1e8e836853de2260aac45ba346b2feb79eda37b1/SflixProvider/src/main/kotlin/com/lagradost/SflixProvider.kt#L329-L365) resolves a server ID to a player link. AniWave's vidcloud.se URL supplies a MyAnimeList series ID, episode and audio. None of these values identifies a video in the other services.

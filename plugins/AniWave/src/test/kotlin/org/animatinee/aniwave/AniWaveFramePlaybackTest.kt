@@ -204,6 +204,19 @@ class AniWaveFramePlaybackTest {
         assertEquals(AniWaveStage.FRAME, result.failures.single().stage)
     }
 
+    @Test fun retiredVidCloudDomainsAreRejectedBeforeNetworkAccess() = runBlocking<Unit> {
+        val playback = AniWaveFramePlayback { throw AssertionError("Unexpected frame request") }
+        for (host in listOf("vidcloud.stream", "vidcloud.pro")) {
+            val result = playback.resolve("https://$host/embed/123", 21, 1, "sub", "VidCloud")
+            assertTrue(result.streams.isEmpty())
+            assertEquals(AniWaveStage.FRAME, result.failures.single().stage)
+            assertTrue(host !in frameHosts())
+        }
+        for (host in listOf("vidcloud.se", "vidcloud.co", "videostr.net")) {
+            assertEquals(AniWaveFrameKind.VID_CLOUD, frameKind(host))
+        }
+    }
+
     @Test fun vidCloudUsesBothNonceShapesAndKeepsPlayerReferer() = runBlocking<Unit> {
         val player = "https://vidcloud.co/embed/123"
         for (nonce in listOf("a".repeat(48), listOf("b".repeat(16), "c".repeat(16), "d".repeat(16)).joinToString(""))) {

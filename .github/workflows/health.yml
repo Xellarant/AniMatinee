@@ -71,16 +71,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           cache-read-only: true
-      - name: Check VidCloud DNS and HTTPS independently
-        if: inputs.frames_only
-        run: |
-          for host in vidcloud.stream vidcloud.pro; do
-            dns=unresolved
-            if timeout 10 getent ahosts "$host" > /dev/null; then dns=resolved; fi
-            rc=0
-            status=$(curl -q -s --max-time 14 --connect-timeout 8 --max-filesize 524288 -o /dev/null -w 'connect=%{http_connect} http=%{http_code}' "https://$host/") || rc=$?
-            echo "::notice::VidCloud $host dns=$dns curl=$rc $status"
-          done
       - name: Run live provider checks
         env:
           ANIMATINEE_HEALTH_DIR: ${{ runner.temp }}/health-results
