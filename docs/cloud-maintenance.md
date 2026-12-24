@@ -33,7 +33,7 @@ Pre-existing gaps such as Chuhai Lips 2–8, unsupported players and graceful op
 
 The [readiness reporter](../scripts/readiness.py) verifies signatures, checksums, embedded identity, catalog and current build inputs. It requires at least 72 elapsed hours since publication or the end of the latest failed day, three consecutive successful Los Angeles maintenance dates on the same package, and Google TV confirmation. Device evidence persists for that package until superseded. Missing dates break the streak. A failed check stays blocked until a later pass. Yellow distinguishes gathering evidence from waiting only on Google TV. Red identifies failed checks or regressions. Green candidates can be proposed for weekly owner review. Already-Stable versions need no new promotion.
 
-The separate nightly Provider health summary reads the latest maintenance records and home reports. Before 06:00 it can use yesterday's completed record. Missing or failed home probes prevent a green recommendation. It never records a daily success or promotes anything.
+The separate nightly Provider health summary reads the latest maintenance records and home reports. Before 06:00 it can use yesterday's completed record. Missing, incomplete or failed home probes prevent a green recommendation. Each module must report every provider in the [established inventory](feature-regressions.md), including both RetroCrush and Midnight Pulp for Cineverse. Additional providers are allowed and their failures still count. It never records a daily success or promotes anything.
 
 ## Fresh Actions evidence
 

@@ -18,6 +18,12 @@ LA = ZoneInfo("America/Los_Angeles")
 REPO = "Xellarant/AniMatinee"
 # Public signing identity independently checked against Dev 139, 147 and 213.
 CERT = "0e0cce8660f925653ecc0c672b8dce4c3614a3f3a58e5c601a943de9cc0f6add"
+# Independent minimum inventory from docs/feature-regressions.md.
+REQUIRED_HOMES = {
+    "AniWave": {"AniWave"},
+    "Cineverse": {"RetroCrush", "Midnight Pulp"},
+    "PlutoTV": {"Pluto TV"},
+}
 CHECKS = ("tests", "home", "search", "metadata", "playback", "known_issues", "regressions")
 ERRORS = (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError, zipfile.BadZipFile)
 
@@ -104,7 +110,11 @@ def probe(reports, name):
         return None
     try:
         rows = health.read_report(reports / f"health-{name}/report.json")
-        return "failed" if any(row["failure"] for row in rows) else "pass"
+        if any(row["failure"] for row in rows):
+            return "failed"
+        if not REQUIRED_HOMES.get(name, set()).issubset({row["provider"] for row in rows}):
+            return "incomplete"
+        return "pass"
     except ERRORS:
         return "missing"
 

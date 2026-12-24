@@ -22,6 +22,27 @@ class ReadinessTest(unittest.TestCase):
     def status(self, hours=72, nightly=None):
         return r.assess(self.rows, self.now - timedelta(hours=hours), self.now, nightly)[0]
 
+    def test_nightly_requires_each_established_provider_in_its_own_module(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def probe(module, *providers):
+                path = root / f"health-{module}" / "report.json"
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(json.dumps([dict(provider=name, failure=None) for name in providers]))
+                return r.probe(root, module)
+
+            for providers in [("RetroCrush",), ("Midnight Pulp",), ("RetroCrush", "AniWave")]:
+                with self.subTest(providers=providers):
+                    result = probe("Cineverse", *providers)
+                    self.assertEqual(result, "incomplete")
+                    self.assertIn("Gathering", self.status(nightly=result))
+            self.assertEqual(probe("AniWave", "Pluto TV"), "incomplete")
+            self.assertEqual(probe("PlutoTV", "AniWave"), "incomplete")
+            self.assertEqual(probe("Cineverse", "Midnight Pulp", "RetroCrush", "New brand"), "pass")
+            self.assertEqual(probe("AniWave", "AniWave"), "pass")
+            self.assertEqual(probe("PlutoTV", "Pluto TV"), "pass")
+            self.assertIsNone(r.probe(None, "Cineverse"))
+
     def test_elapsed_hours_missing_dates_and_nightly(self):
         self.assertIn("Ready", self.status())
         self.assertIn("Gathering", self.status(71.99))
