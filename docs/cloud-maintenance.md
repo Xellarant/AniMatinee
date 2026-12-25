@@ -51,7 +51,13 @@ GitHub's run and job APIs provide the mandatory proof. Azure artifact downloads 
 
 ## Cloud checks and cutover
 
-Cloud retains ordinary suites, packaged-provider contracts, relevant packaging checks, documentation/install checks, three live provider-home cases, the Cineverse preview and the separate Pluto US guest probe. GitHub runs 14 AniWave cases. The home-widget check requires titled items from English Dubbed, Trending and Recently Subbed. Together with the four cloud cases, this brings the required total to 18. Keep the cold description matrix on GitHub.
+Cloud retains ordinary suites, packaged-provider contracts, relevant packaging checks, documentation/install checks, three live provider-home cases, the Cineverse preview, Pluto series metadata and the separate Pluto US guest probe. GitHub runs 14 AniWave cases. The home-widget check requires titled items from English Dubbed, Trending and Recently Subbed. Together with the five cloud cases, this brings the required total to 19. Keep the cold description matrix on GitHub.
+
+Run the Pluto provider check in the US alongside the separate guest playlist probe. Require one passing JUnit case with zero skips. It searches for Yu-Gi-Oh!, opens the matching series and verifies title identity, plot, artwork and a named episode bookmark. If the catalog differs by region, record the actual region and missing evidence. This test never starts playback.
+
+```sh
+PLUTO_LIVE_METADATA=1 bash gradlew --no-daemon -PaniMatineeModules=PlutoTV :PlutoTV:testDebugUnitTest --tests org.animatinee.pluto.PlutoLiveMetadataTest --rerun
+```
 
 Use `existing_chat` mode from the already attached maintenance cloud chat. Our `new_chat` probe started without an execution environment; returning to the attached chat preserved the exact saved cloud configuration. Keep that chat's AniMatinee environment attached. Verify the saved record through `peek`, including its target thread, environment configuration, timezone, next occurrence and full prompt. An update response can omit inherited environment details even when read-back supplies them.
 
