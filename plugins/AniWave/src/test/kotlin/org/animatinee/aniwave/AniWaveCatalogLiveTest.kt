@@ -23,7 +23,7 @@ class AniWaveCatalogLiveTest {
 
     @Test(timeout = 180_000) fun homeWidgetsReturnTitledItems() = live {
         val widgets = AniWaveCxShelf.entries.filter { it.tab != null }
-        val required = setOf("English Dubbed", "Trending on AniWave.cx", "Recently Subbed on AniWave.cx")
+        val required = setOf("English Dubbed", "Trending", "Recently Subbed")
         val missing = required - widgets.map { it.label }.toSet()
         assertTrue("Missing home widgets: $missing", missing.isEmpty())
         for (widget in widgets) {

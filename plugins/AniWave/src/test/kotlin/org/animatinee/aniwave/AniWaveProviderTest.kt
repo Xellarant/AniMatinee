@@ -58,6 +58,7 @@ class AniWaveProviderTest {
             }
         }
         val sections = provider.mainPage
+        assertTrue(sections.none { it.name.contains("AniWave", ignoreCase = true) })
         assertEquals("https://aniwave.cx", provider.mainUrl)
         assertEquals("English Dubbed", sections.first().name)
         assertEquals("DUBBED", sections.first().data)

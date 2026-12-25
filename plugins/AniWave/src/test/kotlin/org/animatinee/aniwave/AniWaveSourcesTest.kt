@@ -129,10 +129,10 @@ class AniWaveSourcesTest {
         }
         val rows = provider.mainPage.flatMap { provider.getMainPage(1, MainPageRequest(it.name, it.data, false)).items }
             .associate { row -> row.name to row.list.map { it.url } }
-        assertEquals(setOf("English Dubbed", "Anime Classics", "Trending on AniWave.cx", "Recently Subbed on AniWave.cx"), rows.keys)
+        assertEquals(setOf("English Dubbed", "Anime Classics", "Trending", "Recently Subbed"), rows.keys)
         assertEquals(listOf("$cxSeries#dub"), rows["English Dubbed"])
-        assertEquals(listOf(cxSeries), rows["Trending on AniWave.cx"])
-        assertEquals(listOf(cxSeries), rows["Recently Subbed on AniWave.cx"])
+        assertEquals(listOf(cxSeries), rows["Trending"])
+        assertEquals(listOf(cxSeries), rows["Recently Subbed"])
     }
 
     @Test fun classicsCanBeBrowsedWithoutNetworkAndFoundByAliasDuringSearchOutages() = runBlocking<Unit> {
