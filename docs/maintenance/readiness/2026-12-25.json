@@ -1,0 +1,41 @@
+{
+  "AniWave": {
+    "version": 234,
+    "fileHash": "sha256-268140b3a524657f943fd0e70624bbf92bfa6ae19840afe09a0335f559b5f33b",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
+    "google_tv": "unknown",
+    "evidence": "Unchanged package inputs at 6ed1e9d. No new regression observed. v234 from 915f7eb0274518ed3105b4e5fbf887436fe15024. 183 ordinary tests covered package, shelves, artwork, search, editions and bookmarks. Home and 8/8 frame roots reachable. GitHub 51796584480 verified 14 required cases including title descriptions, score and voice credits, genres, three widgets, ID search, five playback and caption paths and the JVM network comparison. Cloud AniList denial, vidcloud.se root 403 and Chuhai Lips 2–8 remain limitations. Verify search, captions, seeking and resume on Google TV."
+  },
+  "Cineverse": {
+    "version": 147,
+    "fileHash": "sha256-f086b064faec6d52c78f66d6c77abf874b8e758d5794f34af245d0812d21eaff",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
+    "google_tv": "unknown",
+    "evidence": "Unchanged package inputs at 6ed1e9d. No new regression observed. v147 from 2f4806b7f18aabac8e52058e4c856b8c6fb2aac7. 19 ordinary tests including package, search, navigation, ratings, artwork and website guidance. RetroCrush and Midnight Pulp passed home and preview with identity, plot and images. Website playback only. Verify both catalogs and website guidance on Google TV."
+  },
+  "PlutoTV": {
+    "version": 139,
+    "fileHash": "sha256-c3df0c546bb3d0960cb5a223448e07f8fa62a9e1f249cbcd61803f3c449152bf",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
+    "google_tv": "unknown",
+    "evidence": "Unchanged package inputs at 6ed1e9d. No new regression observed. v139 from e6084168dbc60c2fdbbf771896b176d5d9cd8ad3. 16 ordinary tests including package, shelves, artwork, bookmarks and playback routing. Live home and new series check passed for Yu-Gi-Oh! with matching title and URL, HTTPS artwork, plot and named episode bookmark. US guest and playlist checks 9/9. Availability varies by region. Verify playback, seeking, resume and captions on Google TV."
+  }
+}
