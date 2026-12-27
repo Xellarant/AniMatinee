@@ -43,6 +43,30 @@ class ReadinessTest(unittest.TestCase):
             self.assertEqual(probe("PlutoTV", "Pluto TV"), "pass")
             self.assertIsNone(r.probe(None, "Cineverse"))
 
+    def test_nightly_cutoff_does_not_hide_a_blocked_maintenance_day(self):
+        # At 05:59 local time the nightly summary may still use yesterday's
+        # results, but only while today's maintenance record is absent.
+        before = datetime(2026, 3, 10, 5, 59, tzinfo=r.LA).astimezone(timezone.utc)
+        published = before - timedelta(days=10)
+        rows = {self.day - timedelta(days=i): self.good.copy() for i in range(1, 4)}
+
+        def assess(when):
+            return r.assess(rows, published, when, nightly="pass")
+
+        self.assertIn("Ready", assess(before)[0])
+        self.assertIn("Gathering", assess(before + timedelta(minutes=1))[0])
+        rows[self.day] = dict(r.template(self.entry), evidence="Cloud executor unavailable")
+        status, details = assess(before)
+        self.assertIn("Gathering", status)
+        self.assertIn("0/3 days", details)
+
+        # Prior device confirmation survives, but three new days are needed.
+        for offset in range(1, 4):
+            rows[self.day + timedelta(days=offset)] = dict(self.good, google_tv="unknown")
+            status, details = assess(before + timedelta(days=offset))
+            self.assertIn(f"{offset}/3 days", details)
+            self.assertIn("Ready" if offset == 3 else "Gathering", status)
+
     def test_elapsed_hours_missing_dates_and_nightly(self):
         self.assertIn("Ready", self.status())
         self.assertIn("Gathering", self.status(71.99))
