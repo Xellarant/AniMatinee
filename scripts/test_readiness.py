@@ -54,18 +54,76 @@ class ReadinessTest(unittest.TestCase):
             return r.assess(rows, published, when, nightly="pass")
 
         self.assertIn("Ready", assess(before)[0])
-        self.assertIn("Gathering", assess(before + timedelta(minutes=1))[0])
+        status, details = assess(before + timedelta(minutes=1))
+        self.assertIn("Gathering", status)
+        self.assertIn("3/3 days (paused)", details)
         rows[self.day] = dict(r.template(self.entry), evidence="Cloud executor unavailable")
         status, details = assess(before)
         self.assertIn("Gathering", status)
-        self.assertIn("0/3 days", details)
+        self.assertIn("3/3 days (paused)", details)
+        self.assertIn("Google TV pass", details)
 
-        # Prior device confirmation survives, but three new days are needed.
-        for offset in range(1, 4):
-            rows[self.day + timedelta(days=offset)] = dict(self.good, google_tv="unknown")
-            status, details = assess(before + timedelta(days=offset))
-            self.assertIn(f"{offset}/3 days", details)
-            self.assertIn("Ready" if offset == 3 else "Gathering", status)
+        # A complete current day lifts the pause without losing device evidence.
+        rows[self.day + timedelta(days=1)] = dict(self.good, google_tv="unknown")
+        status, details = assess(before + timedelta(days=1))
+        self.assertIn("Ready", status)
+        self.assertIn("3/3 days", details)
+        self.assertNotIn("paused", details)
+
+    def test_partial_and_missing_dates_pause_then_resume_without_extra_credit(self):
+        published = self.now - timedelta(days=10)
+        partial = dict(r.template(self.entry), home="pass", evidence="Only home probes ran")
+        rows = {self.day - timedelta(days=4): self.good, self.day - timedelta(days=3): self.good,
+                self.day - timedelta(days=2): partial, self.day: partial}
+        status, details = r.assess(rows, published, self.now, nightly="pass")
+        self.assertIn("Gathering", status)
+        self.assertIn("240h/72h", details)
+        self.assertIn("2/3 days (paused)", details)
+        self.assertIn("playback", details)
+        # Completing the same day's record earns one day, even across a missing date.
+        rows[self.day] = dict(self.good, google_tv="unknown")
+        status, details = r.assess(rows, published, self.now)
+        self.assertIn("Ready", status)
+        self.assertIn("3/3 days", details)
+
+    def test_confirmed_failure_wins_over_unknowns_and_resets_earned_days(self):
+        published = self.now - timedelta(days=10)
+        for key in (*r.CHECKS, "google_tv"):
+            with self.subTest(key=key):
+                rows = self.rows.copy()
+                checks = self.good if key == "google_tv" else r.template(self.entry)
+                rows[self.day] = dict(checks, evidence="Confirmed failure", **{key: "fail"})
+                status, details = r.assess(rows, published, self.now)
+                self.assertIn("Blocked", status)
+                self.assertIn("0/3 days", details)
+                self.assertTrue(details.startswith("0h/72h"), details)
+                rows[self.day + timedelta(days=1)] = dict(r.template(self.entry), evidence="No executor")
+                status, details = r.assess(rows, published, self.now + timedelta(days=1))
+                self.assertIn("Blocked", status)
+                self.assertIn("failed " + key, details)
+                rows[self.day + timedelta(days=2)] = self.good
+                status, details = r.assess(rows, published, self.now + timedelta(days=2))
+                self.assertIn("Gathering", status)
+                self.assertIn("1/3 days", details)
+                self.assertTrue(details.startswith("33h/72h"), details)
+
+    def test_new_version_or_hash_starts_without_previous_days_or_device_evidence(self):
+        published = self.now - timedelta(days=10)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for offset in (1, 2, 3):
+                day = self.day - timedelta(days=offset)
+                (root / f"{day}.json").write_text(json.dumps({"Example": self.good}))
+            for change in ({"version": 43}, {"fileHash": "sha256-new"}):
+                with self.subTest(change=change):
+                    entry = dict(self.entry, **change)
+                    current = dict(self.good, google_tv="unknown", **change)
+                    (root / f"{self.day}.json").write_text(json.dumps({"Example": current}))
+                    rows = r.history(root, "Example", entry, published, self.now)
+                    status, details = r.assess(rows, published, self.now)
+                    self.assertIn("Gathering", status)
+                    self.assertIn("1/3 days", details)
+                    self.assertIn("Google TV unknown", details)
 
     def test_elapsed_hours_missing_dates_and_nightly(self):
         self.assertIn("Ready", self.status())
