@@ -1,41 +1,41 @@
 {
   "AniWave": {
-    "version": 234,
-    "fileHash": "sha256-268140b3a524657f943fd0e70624bbf92bfa6ae19840afe09a0335f559b5f33b",
-    "tests": "unknown",
-    "home": "unknown",
-    "search": "unknown",
-    "metadata": "unknown",
-    "playback": "unknown",
-    "known_issues": "unknown",
-    "regressions": "unknown",
+    "version": 249,
+    "fileHash": "sha256-0061e43e0c43380aed02fe34a2df6cde1ebefaad5d7ad2f8c5bf286a4a9285c6",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
     "google_tv": "unknown",
-    "evidence": "Dev 234 on builds 07655a5 matched catalog size, recomputed SHA-256 and recorded metadata through GitHub. Executor unavailable at master b4f5c93. No fresh live dispatch, signature verification or owner device evidence. Prior scheduled run 52138910688 reported 5 failures in 14 cases. All five playback paths raised ErrorLoadingException. Cause and current availability unknown. Inspect JUnit evidence and verify playback and captions before promotion."
+    "evidence": "After the earlier blocked run, verified matching signed Dev inputs at d0fb691. No new regression observed. v249 (5b89c2b) replaced the blocked v234. 185 ordinary tests including shelves, editions, navigation, artwork and bookmarks. Live home passed. Run 52318409497 verified 14/14 including plots, voice and rating metadata, widgets, genres, exact ID search and five video/caption cases. Four playlist 502s in 52314963338 cleared on unchanged source. Monitor recurrence. Direct cloud AniList denial, vidcloud.se root 403 and Chuhai Lips 2–8 remain limitations. Check navigation, sub/dub, captions, seeking and resume on Google TV."
   },
   "Cineverse": {
     "version": 147,
     "fileHash": "sha256-f086b064faec6d52c78f66d6c77abf874b8e758d5794f34af245d0812d21eaff",
-    "tests": "unknown",
-    "home": "unknown",
-    "search": "unknown",
-    "metadata": "unknown",
-    "playback": "unknown",
-    "known_issues": "unknown",
-    "regressions": "unknown",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
     "google_tv": "unknown",
-    "evidence": "Dev 147 on builds 07655a5 matched catalog size, recomputed SHA-256 and recorded metadata through GitHub. Executor unavailable at master b4f5c93. No fresh live dispatch, signature verification or owner device evidence. Recheck both brands, preview and Google TV website guidance. Playback remains website only."
+    "evidence": "After the earlier blocked run, verified matching signed Dev inputs at d0fb691. No new regression observed. v147 (2f4806b). 19 ordinary tests including package, search, artwork, ratings, navigation and website guidance. Home and preview passed for RetroCrush and Midnight Pulp with identity, plot and images. Website playback only. Check navigation, title details and website guidance on both brands on Google TV."
   },
   "PlutoTV": {
     "version": 139,
     "fileHash": "sha256-c3df0c546bb3d0960cb5a223448e07f8fa62a9e1f249cbcd61803f3c449152bf",
-    "tests": "unknown",
-    "home": "unknown",
-    "search": "unknown",
-    "metadata": "unknown",
-    "playback": "unknown",
-    "known_issues": "unknown",
-    "regressions": "unknown",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
     "google_tv": "unknown",
-    "evidence": "Dev 139 on builds 07655a5 matched catalog size, recomputed SHA-256 and recorded metadata through GitHub. Executor unavailable at master b4f5c93. No fresh live dispatch, signature verification or owner device evidence. Recheck regional series metadata, guest playlists, seeking and resume on Google TV."
+    "evidence": "After the earlier blocked run, verified matching signed Dev inputs at d0fb691. No new regression observed. v139 (e608416). 16 ordinary tests including package, browse, artwork, bookmarks and playback routing. Live home and Yu-Gi-Oh! series search, details, art, description and episode bookmark passed. US public guest probe 9/9 including playlists only. Availability varies by region. Check navigation, play, seeking, resume and available captions on Google TV."
   }
 }
