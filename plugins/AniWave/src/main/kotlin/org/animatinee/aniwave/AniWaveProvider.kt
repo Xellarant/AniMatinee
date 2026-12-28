@@ -32,6 +32,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -118,6 +119,9 @@ internal class AniWaveProvider(
         listOf(AniWaveShelf.ECCHI, AniWaveShelf.EROTICA).map { MainPageData(name = it.label, data = it.data) }
     override val hasDownloadSupport = false
     override val hasChromecastSupport = false
+
+    override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? =
+        aniWavePlaylistInterceptor(extractorLink)
 
     private val catalog = AniWaveCatalog("https://aniwave.si", get)
     private val playback = AniWavePlayback(get)

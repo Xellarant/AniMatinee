@@ -55,6 +55,16 @@ class AniWaveLivePlaybackTest(
                     assertEquals("https://strm.cx", link.headers["Origin"])
                     assertEquals("https://strm.cx/", link.referer)
 
+                    // Use the same per-source application interceptor as CloudStream. Keep
+                    // transient gateway responses visible without logging signed media URLs.
+                    val playback = client.newBuilder()
+                        .addInterceptor(checkNotNull(provider.getVideoInterceptor(link)))
+                        .addInterceptor { chain ->
+                            chain.proceed(chain.request()).also {
+                                if (it.code == 502 || it.code == 504) println("$label: gateway HTTP ${it.code}")
+                            }
+                        }.build()
+
                     fun request(url: String, headers: Map<String, String>, referer: String = "", range: Boolean = false): Request {
                         val builder = Request.Builder().url(url)
                         headers.forEach { (name, value) -> builder.header(name, value) }
@@ -63,7 +73,7 @@ class AniWaveLivePlaybackTest(
                         return builder.build()
                     }
                     suspend fun playlist(url: String): String = aniWaveFetch(AniWaveStage.MANIFEST, url) {
-                        client.newCall(request(url, link.headers, link.referer)).execute().use {
+                        playback.newCall(request(url, link.headers, link.referer)).execute().use {
                             it.requireAniWaveSuccess(AniWaveStage.MANIFEST)
                             assertTrue("$label: oversized HLS playlist", !it.body.source().request(512 * 1024 + 1L))
                             it.body.string().also { body -> assertTrue("$label: invalid HLS playlist", body.trimStart().startsWith("#EXTM3U")) }
@@ -83,7 +93,7 @@ class AniWaveLivePlaybackTest(
                     for ((index, segment) in listOf(segments.first(), segments[segments.size / 2]).withIndex()) {
                         val url = URI(manifestUrl).resolve(segment).toString()
                         aniWaveFetch(AniWaveStage.MEDIA, url) {
-                            client.newCall(request(url, link.headers, link.referer, range = index == 1)).execute().use {
+                            playback.newCall(request(url, link.headers, link.referer, range = index == 1)).execute().use {
                                 it.requireAniWaveSuccess(AniWaveStage.MEDIA)
                                 val prefix = it.body.source().readByteArray(1024)
                                 val transportStream = listOf(0, 188, 376).all { offset -> prefix[offset] == 0x47.toByte() }
