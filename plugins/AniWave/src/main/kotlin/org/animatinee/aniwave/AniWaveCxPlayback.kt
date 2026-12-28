@@ -229,14 +229,16 @@ private suspend fun postGuestRequest(bytes: ByteArray): AniWavePlayerResponse = 
 }
 
 private suspend fun postGuestRequestAt(bytes: ByteArray, endpoint: String): AniWavePlayerResponse = aniWaveFetch(AniWaveStage.PLAYER, endpoint) {
-    val origin = URI(endpoint).resolve("/")
+    val initial = URI(endpoint).resolve("/")
     val fields = Fields(bytes)
     val id = fields.number(1) ?: throw IOException("Missing media ID.")
     val episode = fields.number(2) ?: throw IOException("Missing episode number.")
-    val watch = origin.resolve("watch/$id/ep-$episode").toString()
-    getGuestPage(watch, origin.toString(), AniWaveStage.WATCH)
+    val path = "watch/$id/ep-$episode"
+    val origin = guestPage(initial.resolve(path).toString(), initial.toString(), AniWaveStage.WATCH).origin
+    val watch = origin.resolve(path).toString()
+    val player = origin.resolve("api/p").toString()
     val type = "application/x-protobuf".toMediaType()
-    val request = Request.Builder().url(endpoint).post(bytes.toRequestBody(type))
+    val request = Request.Builder().url(player).post(bytes.toRequestBody(type))
         .header("User-Agent", ANIWAVE_BROWSER_USER_AGENT).header("Origin", origin.toString().removeSuffix("/"))
         .header("Referer", watch).header("Accept", "application/x-protobuf").build()
     guestClient.newCall(request).readGuestBody { response ->
@@ -256,13 +258,24 @@ private suspend fun getGuestFrame(url: String): String = getGuestPage(url, "http
 private suspend fun getGuestFrameAt(url: String, referer: String): String =
     getGuestPage(url, referer, AniWaveStage.FRAME)
 
-internal suspend fun getGuestPage(url: String, referer: String, stage: AniWaveStage, ajax: Boolean = false): String = aniWaveFetch(stage, url) {
+internal suspend fun getGuestPage(url: String, referer: String, stage: AniWaveStage, ajax: Boolean = false): String =
+    guestPage(url, referer, stage, ajax).body
+
+private data class GuestPage(val origin: URI, val body: String)
+
+// Only the first numeric watch URL may move to the canonical site. Never forward a POST.
+internal fun canonicalWatchRedirect(stage: AniWaveStage, url: String, location: String): Boolean =
+    stage == AniWaveStage.WATCH &&
+        Regex("""https://aniwave\.bz/watch/[0-9]+/ep-[0-9]+""").matches(url) &&
+        location == url.replaceFirst("https://aniwave.bz/", "https://aniwave.cx/")
+
+private suspend fun guestPage(url: String, referer: String, stage: AniWaveStage, ajax: Boolean = false): GuestPage = aniWaveFetch(stage, url) {
     fun invalid(): Nothing = throw AniWaveRequestException(AniWaveFailure.at(stage, url, AniWaveProblem.INVALID))
-    val origin = URI(url)
+    var origin = URI(url).resolve("/")
     var current = url
-    repeat(4) {
+    repeat(4) { hop ->
         val request = Request.Builder().url(current).header("User-Agent", ANIWAVE_BROWSER_USER_AGENT)
-            .header("Referer", referer)
+            .header("Referer", if (stage == AniWaveStage.WATCH) origin.toString() else referer)
             .apply { if (ajax) header("X-Requested-With", "XMLHttpRequest") }.build()
         val result = guestClient.newCall(request).readGuestBody { response ->
             if (response.code in setOf(301, 302, 303, 307, 308)) {
@@ -273,7 +286,12 @@ internal suspend fun getGuestPage(url: String, referer: String, stage: AniWaveSt
                 null to response.body.string()
             }
         }
-        result.second?.let { return@aniWaveFetch it }
+        result.second?.let { return@aniWaveFetch GuestPage(origin, it) }
+        if (hop == 0 && canonicalWatchRedirect(stage, url, checkNotNull(result.first))) {
+            origin = site
+            current = site.resolve(URI(url).rawPath).toString()
+            return@repeat
+        }
         val next = try { URI(current).resolve(URI(result.first)) } catch (_: URISyntaxException) {
             invalid()
         }
