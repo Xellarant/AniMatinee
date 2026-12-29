@@ -26,6 +26,7 @@ internal enum class AniWaveProblem(val label: String) {
     ENCRYPTED("encrypted player response"), INVALID("invalid response"), MISMATCH("episode or audio mismatch"),
     UNAVAILABLE("episode or audio unavailable"), NO_SOURCES("no supported sources"),
     METADATA_MISSING("title metadata unavailable"), METADATA_ID("title metadata ID mismatch"),
+    CATALOG_MISSING("title/episode details unavailable"),
 }
 
 internal enum class AniWaveResponseHint(val label: String) {
@@ -87,6 +88,7 @@ internal data class AniWaveFailure private constructor(
 ) {
     fun retryIn(seconds: Long): AniWaveFailure = copy(retrySeconds = seconds.coerceAtLeast(0), deferred = true)
     fun forMetadata(): AniWaveFailure = copy(stage = AniWaveStage.METADATA)
+    fun missingCatalog(): AniWaveFailure = copy(problem = AniWaveProblem.CATALOG_MISSING)
     val message: String get() = "AniWave ${stage.label}: ${problem.label} ($host" +
         status?.let { "; HTTP $it" }.orEmpty() + hint?.let { "; ${it.label}" }.orEmpty() +
         retrySeconds?.let { "; retry after ${it}s" }.orEmpty() + (if (deferred) "; cooldown active" else "") + ")."

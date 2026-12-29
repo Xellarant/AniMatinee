@@ -58,6 +58,7 @@ internal data class AniWaveCxDetail(
     val ageRating: String? = null,
     val cast: List<AniWaveCredit> = emptyList(),
     val recommendations: List<AniWaveCxCard> = emptyList(),
+    val catalogFallbackNotice: String? = null,
 )
 
 internal class AniWaveCxCatalog(
@@ -69,6 +70,7 @@ internal class AniWaveCxCatalog(
     private val mapper = ObjectMapper()
     private val classification = AniWaveClassification(get)
     private val descriptions = AniWaveDescriptions(origin.toString(), postJson = postJson)
+    private val fallback = AniWaveCatalogFallback(origin.toString(), postJson)
     fun descriptionDiagnostics(): List<AniWaveFailure> = descriptions.diagnostics()
 
     // These cards stay browsable when the site's rotating widgets change or autocomplete is busy.
@@ -155,7 +157,20 @@ internal class AniWaveCxCatalog(
             (uri.rawFragment != null && uri.rawFragment != "dub")
         ) return null
         val id = WATCH_PATH.matchEntire(uri.rawPath.orEmpty())?.groupValues?.get(1)?.toIntOrNull() ?: return null
-        val root = mapper.readTree(get("$origin/api-proxy/info/$id?source=anilist"))
+        val root = try {
+            mapper.readTree(get("$origin/api-proxy/info/$id?source=anilist"))
+        } catch (error: AniWaveRequestException) {
+            if (error.failure.problem != AniWaveProblem.HTTP || error.failure.status != 404) throw error
+            val missing = error.failure.missingCatalog()
+            try {
+                return fallback.detail(id)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (recovery: AniWaveRequestException) {
+                val failures = recovery.failures.map { it.forMetadata() }
+                throw AniWaveRequestException(failures.last(), listOf(missing) + failures.dropLast(1))
+            }
+        }
         val data = root?.get("data")
         if (root?.text("status") != "success" || data?.isObject != true) {
             throw IOException("AniWave title details are unavailable.")

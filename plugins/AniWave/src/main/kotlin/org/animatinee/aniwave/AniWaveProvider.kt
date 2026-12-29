@@ -376,11 +376,10 @@ internal class AniWaveProvider(
         }
         response.posterUrl = item.poster
         response.backgroundPosterUrl = detail.banner
-        response.plot = when {
-            detail.episodes.isEmpty() -> listOfNotNull("AniWave.cx lists no episodes for this title.", detail.plot).joinToString("\n\n")
-            edition == CxEdition.DUB -> listOfNotNull("English dub availability is checked when you play an episode.", detail.plot).joinToString("\n\n")
-            else -> detail.plot
-        }
+        val notices = listOfNotNull(detail.catalogFallbackNotice,
+            "AniWave.cx lists no episodes for this title.".takeIf { detail.episodes.isEmpty() && detail.catalogFallbackNotice == null },
+            "English dub availability is checked when you play an episode.".takeIf { detail.episodes.isNotEmpty() && edition == CxEdition.DUB })
+        response.plot = if (notices.isEmpty()) detail.plot else (notices + listOfNotNull(detail.plot)).joinToString("\n\n")
         response.year = detail.year
         response.tags = detail.genres
         response.duration = detail.duration
@@ -460,11 +459,17 @@ internal class AniWaveProvider(
                 failures += options.failures
                 if (emitStreamOptions(options, subtitleCallback, callback)) return true
             }
-            throw ErrorLoadingException(aniWaveFailureMessage(failures, when (watch.edition) {
+            val reason = aniWaveFailureMessage(failures, when (watch.edition) {
                 CxEdition.DUB -> "No English dub is available for this episode."
                 CxEdition.SUB -> "No subbed player is available for this episode."
                 CxEdition.ALL -> "No supported player is available for this episode."
-            }))
+            })
+            val context = if (failures.isNotEmpty() && failures.all { it.stage == AniWaveStage.FRAME }) when (watch.edition) {
+                CxEdition.DUB -> "AniWave could not load English-dub video for episode ${watch.number}."
+                CxEdition.SUB -> "AniWave could not load subbed video for episode ${watch.number}."
+                CxEdition.ALL -> "AniWave could not load video for episode ${watch.number}."
+            } else null
+            throw ErrorLoadingException(listOfNotNull(context, reason).joinToString(" "))
         }
         val url = canonical.toHttpUrlOrNull() ?: return false
         if (!url.isHttps || url.host != "aniwave.si" || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty()) return false
