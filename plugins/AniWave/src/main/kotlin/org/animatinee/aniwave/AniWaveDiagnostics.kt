@@ -27,6 +27,7 @@ internal enum class AniWaveProblem(val label: String) {
     UNAVAILABLE("episode or audio unavailable"), NO_SOURCES("no supported sources"),
     METADATA_MISSING("title metadata unavailable"), METADATA_ID("title metadata ID mismatch"),
     CATALOG_MISSING("title/episode details unavailable"),
+    NO_DUB("English dub not listed for this episode"), NO_SUB("subbed audio not listed for this episode"),
 }
 
 internal enum class AniWaveResponseHint(val label: String) {

@@ -163,6 +163,16 @@ The nightly health probe currently checks only whether the first home section co
 
 ## Metadata cooldowns and independent live assertions
 
+### Episode audio availability
+
+The website's public protobuf response has independent per-episode flags: field 12 is `hasSub`, field 13 is `hasHardsub`, and field 14 is `hasDub`. Its server menu uses these flags rather than the generic ready-server list. Ghost Meets Gal episode 1 returned HTTP 200, success and ready server labels for a dub request **while field 14 was explicitly zero**. The in-app browser accordingly showed SUB and HSUB, with no DUB group. A success or ready label alone does not establish audio availability.
+
+The provider now honors explicit absence before trying any player frame or alternate server, and old dub bookmarks explain that English dub is not listed for the requested episode. Title loading filters confirmed absent episodes from audio-specific editions, including recovered catalogs. It preserves the requested audio for all remaining links. Unfiltered titles keep their generic episode list and check each audio at playback. An omitted, malformed or failed availability check stays unknown; it never becomes a negative inference about other episodes.
+
+Edition-list enrichment checks up to 24 episodes for short titles, or only the selected episode for longer titles, with at most three requests at once and an eight-second budget. Completed evidence survives that optional timeout; user cancellation propagates. Explicit flags are cached per title and episode for five minutes, bounded to 256 entries; reading the cache does not extend its expiry. Playback always requests fresh availability. Unchecked dub entries retain the availability notice, so a very long or partially checked list is not presented as verified audio.
+
+Focused regressions protect explicit false flags against ready servers and sources, wrong/unknown flags, per-episode filtering, sub/dub separation, recovered titles, saved bookmarks, cache expiry, cancellation and bounded checks. The existing 14 required live cases are unchanged. An additional live catalog check compares Ghost episode 1's dub listing and bookmark error with its current explicit flag; it permits a real future dub release instead of permanently assuming no dub exists.
+
 ### Missing title catalog data
 
 Ghost Meets Gal! (AniList ID 214703) exposed an upstream catalog gap: both `.cx` and `.bz` returned HTTP 404 with `Data completely unavailable for key: anime:deep-info:v9:anilist:214703`, while a known title's endpoint returned 200. The canonical bookmark remains `.cx`; `.bz` is the preferred request host. These hostnames do not indicate a mismatched title.
