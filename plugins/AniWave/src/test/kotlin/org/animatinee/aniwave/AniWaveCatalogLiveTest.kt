@@ -54,6 +54,26 @@ class AniWaveCatalogLiveTest {
         }
     }
 
+    @Test(timeout = 180_000) fun dubShelfExcludesExplicitZeroDubCounts() = live {
+        val url = "https://aniwave.cx/api/home-widget?tab=updated-dub&page=1"
+        val snapshot = aniWaveGuestPage(url)
+        val root = com.fasterxml.jackson.databind.ObjectMapper().readTree(snapshot)
+        assertTrue("Unreadable dub widget", root.path("status").asText() == "success" && root.path("items").isArray)
+        val absent = root.path("items").filter { row -> row.path("dubCount").let {
+            it.isIntegralNumber && it.canConvertToInt() && it.intValue() == 0
+        } }.map { it.path("id").asInt() }.toSet()
+        // Compare one snapshot, so a rotating widget cannot cause a false disagreement.
+        val provider = AniWaveProvider({ requested -> if (requested == url) snapshot else aniWaveGuestPage(requested) },
+            { _, _ -> error("Dub shelf filtering must not make additional POST requests") })
+        val result = provider.getMainPage(1, com.lagradost.cloudstream3.MainPageRequest("English Dubbed", "DUBBED", false))
+        val offered = result.items.flatMap { it.list }.map { it.url }
+        assertFalse("Zero-count titles advertised as dubbed", offered.any { link -> absent.any { id ->
+            Regex("/watch/(?:[a-z0-9-]+-)?$id/ep-1#dub$").containsMatchIn(link)
+        } })
+        assertTrue("Dub shelf lost every title", offered.isNotEmpty())
+        println("Dub shelf: ${absent.size} explicit zero-count titles excluded; ${offered.size} titles retained")
+    }
+
     private fun description(id: Int, title: String) = live {
         // A fresh provider per title prevents a cached plot from hiding an unavailable source.
         val provider = AniWaveProvider()

@@ -21,3 +21,9 @@ Refresh **anmdev** in CloudStream's **Settings → Extensions** and update **Ani
 Also retest known available audio: One Piece episode 2 dub and sub, and Solo Leveling season 2 episode 1 dub. Confirm the selected audio, captions, seeking and resume. Google TV rendering and decoding remain manual checks. The new build does not create a Ghost dub or establish that the website's other audio sources play.
 
 Stable was unchanged, Cineverse remains Dev v261 and PlutoTV v139, and no schedule changed. The merged task branch and disposable release downloads were removed. Small local test and release-verification records remain in the ignored build directory; no task-started JVM remains running.
+
+## English Dubbed shelf follow-up
+
+The live `updated-dub` widget included Ghost Meets Gal with **`dubCount: 0`**, along with another zero-count title. The shelf previously discarded that field and advertised every released widget item as dubbed. It now excludes valid integer zero counts from this shelf only. Positive counts keep partially dubbed titles, and missing or malformed counts retain their unknown status. No title is excluded based on episode one's audio, and no extra playback requests are made.
+
+Four added fixture regressions cover zero, positive and unknown counts, other shelves, fully filtered pages, deduplication and termination when the source wraps. An additional live guard compares the provider against one raw widget snapshot, avoiding disagreements caused by rotating results. The original 14 live cases and the episode audio guard remain intact. Verification and the updated Dev version will be recorded after checks finish.

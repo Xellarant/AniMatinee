@@ -129,7 +129,10 @@ internal class AniWaveCxCatalog(
                     state.ended = true
                 } else {
                     val cards = unseen.filterNot {
-                        it.text("status") == "NOT_YET_RELEASED" || it.path("nextAiringEpisode").positiveInt("episode") == 1
+                        val noDubs = shelf == AniWaveCxShelf.DUBBED && it.path("dubCount").let { count ->
+                            count.isIntegralNumber && count.canConvertToInt() && count.intValue() == 0
+                        }
+                        it.text("status") == "NOT_YET_RELEASED" || it.path("nextAiringEpisode").positiveInt("episode") == 1 || noDubs
                     }.mapNotNull(::card)
                     if (cards.isNotEmpty()) state.pages.add(cards)
                 }

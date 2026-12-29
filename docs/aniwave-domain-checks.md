@@ -165,6 +165,8 @@ The nightly health probe currently checks only whether the first home section co
 
 ### Episode audio availability
 
+The **English Dubbed** home shelf also honors the widget's title-level `dubCount`: a valid integer zero excludes the title from that shelf. Positive counts retain partially dubbed shows; absent, null or malformed counts remain unknown and are not treated as zero. Trending, Recently Subbed and the genre shelves are unaffected. A fully filtered page advances to the next source page, with existing deduplication and wraparound termination preserved. This filter uses the existing widget response and adds no player or per-episode requests.
+
 The website's public protobuf response has independent per-episode flags: field 12 is `hasSub`, field 13 is `hasHardsub`, and field 14 is `hasDub`. Its server menu uses these flags rather than the generic ready-server list. Ghost Meets Gal episode 1 returned HTTP 200, success and ready server labels for a dub request **while field 14 was explicitly zero**. The in-app browser accordingly showed SUB and HSUB, with no DUB group. A success or ready label alone does not establish audio availability.
 
 The provider now honors explicit absence before trying any player frame or alternate server, and old dub bookmarks explain that English dub is not listed for the requested episode. Title loading filters confirmed absent episodes from audio-specific editions, including recovered catalogs. It preserves the requested audio for all remaining links. Unfiltered titles keep their generic episode list and check each audio at playback. An omitted, malformed or failed availability check stays unknown; it never becomes a negative inference about other episodes.
