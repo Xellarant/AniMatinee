@@ -92,6 +92,35 @@ class AniWaveUrlRoutingTest {
         assertNull(streamWatch("$streamUrl/ep-99999999999999999"))
     }
 
+    @Test fun nativeServersCannotOverrideAudioSpecificSavedBookmarks() = runBlocking {
+        val native = publicTitle().replace("<div id=\"w-player\">", """
+            <div id="w-servers"><li data-url="https://player.invalid/sub" data-type="sub">Sub player</li></div>
+            <div id="w-player">
+        """.trimIndent())
+        val requested = mutableListOf<Triple<Int, Int, Boolean>>()
+        val provider = provider(public = native, resolve = { id, number, dub, _, _ ->
+            requested += Triple(id, number, dub)
+            AniWaveCxOptions(listOf(AniWaveCxStream("https://cdn.test/video.m3u8", "Fixture", "Auto")))
+        })
+        val detail = provider.load("$streamUrl#dub") as AnimeLoadResponse
+        val episode = detail.episodes.values.flatten().first()
+        assertTrue(episode.data.startsWith("https://aniwave.cx/watch/"))
+        val links = mutableListOf<ExtractorLink>()
+        assertTrue(provider.loadLinks(episode.data, false, {}, links::add))
+        assertTrue(links.single().name.contains("English dub"))
+        assertTrue(provider.loadLinks("$streamUrl/ep-2#sub", false, {}, {}))
+        assertEquals(listOf(Triple(77, 1, true), Triple(77, 2, false)), requested)
+    }
+
+    @Test fun unfilteredNativeTitlesKeepTheirIndependentCatalog() = runBlocking {
+        val native = publicTitle().replace("<div id=\"w-player\">", """
+            <div id="w-servers"><li data-url="https://player.invalid/sub" data-type="sub">Sub player</li></div>
+            <div id="w-player">
+        """.trimIndent())
+        val detail = provider(public = native).load(streamUrl) as AnimeLoadResponse
+        assertEquals(listOf("$streamUrl/ep-1", "$streamUrl/ep-2"), detail.episodes.values.flatten().map { it.data })
+    }
+
     @Test fun publicMetadataValidatesIdentityYearAndEveryEpisodeLink() = runBlocking<Unit> {
         val rows = episodeRow(1) + episodeRow(2) + episodeRow(2) +
             episodeRow(3, "/watch/other-900/ep-3") + episodeRow(4, "/watch/example-900/ep-5") +

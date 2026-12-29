@@ -155,7 +155,8 @@ class AniWaveCatalogFallbackTest {
     @Test fun missingPlayerFrameExplainsRequestedDubWithoutClaimingAudioDoesNotExist() {
         val failure = AniWaveFailure.at(AniWaveStage.FRAME, "https://strm.cx/private?secret=x", AniWaveProblem.HTTP, 404)
         val provider = AniWaveProvider({ error("No additional catalog") }, { _, _ -> error("No search") }, resolveCx = { _, _, _, _, _ ->
-            AniWaveCxOptions(failures = listOf(failure))
+            AniWaveCxOptions(failures = listOf(failure,
+                AniWaveFailure.at(AniWaveStage.PLAYER, origin, AniWaveProblem.NO_SOURCES)))
         })
         val error = assertThrows(com.lagradost.cloudstream3.ErrorLoadingException::class.java) {
             runBlocking { provider.loadLinks(watch, false, {}, {}) }

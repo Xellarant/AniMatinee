@@ -36,6 +36,8 @@ Paste an AniWave.cx, AniWave.bz, legacy AniWave.si or AniWaves.stream title or e
 
 If AniWave's title-information endpoint returns 404, the provider can recover the exact title and aired episode records from AniList. Recovered listings are labeled, retain the requested dub/sub choice and never create episodes from a summary count. Playback still checks the site's current sources. A missing title record and a missing video source now have distinct explanations. See [catalog recovery and Ghost Meets Gal checks](docs/aniwave-domain-checks.md#missing-title-catalog-data).
 
+Audio-specific `.stream` bookmarks (`#sub` or `#dub`) retain their verified AniWave catalog route. Unfiltered `.stream` titles retain independent native playback. This keeps an available native player from overriding an explicitly requested audio edition.
+
 Search by genre with `genre:<name>`, such as `genre:Action` or `genre:Slice of Life`. The query is normalized to AniWave's genre archive slug, so genres outside the home shelves can also be searched.
 
 **Ecchi** and **Erotica** are restored as separate home shelves using the original AniWave.si genre archives. They retain their original genre definitions and pagination. Missing title descriptions use the exact AniList catalog ID; short sequel notes can include clearly labeled background from an explicitly linked prequel. Existing complete descriptions are preserved. The metadata client follows the site's direct AniList fallback when its proxy is rate limited or unavailable. See [description and shelf verification](docs/aniwave-domain-checks.md#title-descriptions-and-restored-genre-shelves).

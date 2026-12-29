@@ -272,7 +272,8 @@ internal class AniWaveProvider(
             return cxDetail(detail, canonical, watch.edition)
         }
         streamWatch(canonical)?.let { watch ->
-            val native = available { streamCatalog.fullDetail(watch) }
+            // Audio-specific saved bookmarks retain their verified catalog/audio mapping.
+            val native = if (watch.edition == "all") available { streamCatalog.fullDetail(watch) } else null
             if (native?.episodes?.any { it.servers.isNotEmpty() } == true) {
                 return streamDetail(native, canonical)
             }
@@ -439,7 +440,7 @@ internal class AniWaveProvider(
         val failures = mutableListOf<AniWaveFailure>()
         streamWatch(canonical)?.let { watch ->
             val number = watch.number ?: return false
-            val native = available { streamCatalog.fullDetail(watch) }
+            val native = if (watch.edition == "all") available { streamCatalog.fullDetail(watch) } else null
             val episode = native?.episodes?.singleOrNull { it.number == number }
             if (episode != null && episode.servers.isNotEmpty()) {
                 val options = streamPlayback.resolve(episode)
@@ -464,7 +465,7 @@ internal class AniWaveProvider(
                 CxEdition.SUB -> "No subbed player is available for this episode."
                 CxEdition.ALL -> "No supported player is available for this episode."
             })
-            val context = if (failures.isNotEmpty() && failures.all { it.stage == AniWaveStage.FRAME }) when (watch.edition) {
+            val context = if (failures.any { it.stage == AniWaveStage.FRAME }) when (watch.edition) {
                 CxEdition.DUB -> "AniWave could not load English-dub video for episode ${watch.number}."
                 CxEdition.SUB -> "AniWave could not load subbed video for episode ${watch.number}."
                 CxEdition.ALL -> "AniWave could not load video for episode ${watch.number}."
