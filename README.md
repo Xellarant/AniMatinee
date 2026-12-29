@@ -36,6 +36,8 @@ Paste an AniWave.cx, AniWave.bz, legacy AniWave.si or AniWaves.stream title or e
 
 If AniWave's title-information endpoint returns 404, the provider can recover the exact title and aired episode records from AniList. Recovered listings are labeled, retain the requested dub/sub choice and never create episodes from a summary count. Playback still checks the site's current sources. A missing title record and a missing video source now have distinct explanations. See [catalog recovery and Ghost Meets Gal checks](docs/aniwave-domain-checks.md#missing-title-catalog-data).
 
+[Dev v266](https://github.com/Xellarant/AniMatinee/releases/tag/AniWave-v266) includes catalog recovery and clearer playback errors. Refresh **anmdev** and update AniWave to test it. Ghost Meets Gal's metadata recovered, but episode 1's English-dub video still failed at upstream players in local and GitHub probes. The existing 14-case live regression gate passed. See [verification and Google TV test steps](docs/maintenance/2026-12-29-ghost-catalog-fallback.md).
+
 Audio-specific `.stream` bookmarks (`#sub` or `#dub`) retain their verified AniWave catalog route. Unfiltered `.stream` titles retain independent native playback. This keeps an available native player from overriding an explicitly requested audio edition.
 
 Search by genre with `genre:<name>`, such as `genre:Action` or `genre:Slice of Life`. The query is normalized to AniWave's genre archive slug, so genres outside the home shelves can also be searched.

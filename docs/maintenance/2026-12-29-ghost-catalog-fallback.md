@@ -18,4 +18,12 @@ The local ordinary suite passed **220 tests**, with 18 opt-in checks skipped, an
 
 The live gate also caught an existing audio-edition regression on the unchanged published source: [control run](https://github.com/Xellarant/AniMatinee/actions/runs/52461081255). Explicit `.stream` `#sub`/`#dub` bookmarks now retain their established verified AniWave catalog mapping. Unfiltered `.stream` titles retain native independent playback. The strict audio/header assertions and all existing required cases are unchanged.
 
-Runner verification and Dev publication will be recorded here after the final source passes its required checks. No Stable promotion or schedule change is included.
+The [final-source live run](https://github.com/Xellarant/AniMatinee/actions/runs/52462016574/job/162292947233) passed **14/14**, with zero skipped required cases: eight catalog checks, five complete playback cases and one network comparison. Downloaded JUnit results passed the unchanged strict validator. [Branch CI](https://github.com/Xellarant/AniMatinee/actions/runs/52462024035) also passed. [PR #29](https://github.com/Xellarant/AniMatinee/pull/29) was merged without changing the tested tree. These successes do not change the separate negative Ghost dub availability result.
+
+## Dev v266 · ready for Google TV testing
+
+[Build and publication 266](https://github.com/Xellarant/AniMatinee/actions/runs/52462412943) passed both jobs. The [published release](https://github.com/Xellarant/AniMatinee/releases/tag/AniWave-v266) contains the five expected assets, signed against the configured certificate. The downloaded release, Dev catalog and raw catalog package agree. The embedded manifest, size, checksum, build source `f809707614898a1d187c2c34d1aa421b63cca3e3` and source fingerprint were verified. Package size **249,379 bytes**, SHA-256 `930be64dec9865d3098955d4bc761843d9376066f66791a587bed8ac4f0b463c`.
+
+In CloudStream on Google TV, refresh **anmdev** under **Settings → Extensions** and update **AniWave to v266**. Open **Ghost Meets Gal** in English dub. Its details, description and 14 aired episode records should now load with a recovery notice. Try episode 1 and check that a video failure identifies the requested English dub and the actual player host/status. The upstream video failure may persist. Also retest a saved `.stream` sub/dub bookmark and confirm the chosen audio, captions, seeking and resume.
+
+Stable was unchanged; Cineverse remains Dev v261 and PlutoTV v139. No schedule change is included. Temporary diagnostic scripts and task helpers were removed; test and release verification records remain in the ignored local build directory for reproducibility.
