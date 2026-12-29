@@ -21,6 +21,59 @@ class AniWaveCxCatalogTest {
     private fun widget(tab: String, page: Int, vararg rows: String) =
         """{"status":"success","tab":"$tab","page":$page,"items":[${rows.joinToString(",")}]}"""
 
+    private fun counted(id: Int, count: String) = row(id).dropLast(1) + ",\"dubCount\":$count}"
+
+    @Test fun dubbedShelfExcludesExplicitZeroCountsButKeepsPositiveAndUnknownCounts() = runBlocking {
+        val unknown = listOf("null", "\"0\"", "false", "{}", "[]", "-1", "0.0", "4294967296")
+        val rows = listOf(counted(214703, "0"), counted(211877, "0"), counted(21, "1100"),
+            counted(176496, "13"), row(77)) + unknown.mapIndexed { index, value -> counted(100 + index, value) }
+        val catalog = AniWaveCxCatalog(base, { widget("updated-dub", 1, *rows.toTypedArray()) }, postNever)
+        assertEquals(listOf(21, 176496, 77) + unknown.indices.map { 100 + it },
+            catalog.home(1, AniWaveCxShelf.DUBBED).cards.map { it.id })
+    }
+
+    @Test fun zeroDubCountsDoNotRemoveTitlesFromTrendingOrRecentlySubbed() = runBlocking {
+        val catalog = AniWaveCxCatalog(base, { widget("", 1, counted(214703, "0")) }, postNever)
+        for (shelf in listOf(AniWaveCxShelf.TRENDING, AniWaveCxShelf.UPDATED_SUB)) {
+            assertEquals(listOf(214703), catalog.home(1, shelf).cards.map { it.id })
+        }
+    }
+
+    @Test fun fullyFilteredDubPageContinuesToNextPageAndStillDeduplicatesAndStopsAtWraparound() = runBlocking {
+        val requests = mutableListOf<Int>()
+        val catalog = AniWaveCxCatalog(base, { url ->
+            val page = url.substringAfterLast('=').toInt()
+            requests += page
+            when (page) {
+                1 -> widget("updated-dub", page, counted(214703, "0"))
+                2 -> widget("updated-dub", page, counted(214703, "0"), counted(21, "1100"))
+                3 -> widget("updated-dub", page, counted(21, "1100"), counted(176496, "13"))
+                4 -> widget("updated-dub", page, counted(214703, "0"))
+                else -> error("Fetched past wraparound")
+            }
+        }, postNever)
+        assertEquals(listOf(21), catalog.home(1, AniWaveCxShelf.DUBBED).cards.map { it.id })
+        assertEquals(listOf(176496), catalog.home(2, AniWaveCxShelf.DUBBED).cards.map { it.id })
+        assertTrue(catalog.home(3, AniWaveCxShelf.DUBBED).cards.isEmpty())
+        assertTrue(catalog.home(1, AniWaveCxShelf.DUBBED).hasNext)
+        assertFalse(catalog.home(2, AniWaveCxShelf.DUBBED).hasNext)
+        assertEquals(listOf(1, 2, 3, 4), requests)
+    }
+
+    @Test fun entirelyZeroDubCatalogEndsWithoutAdvertisingAnyTitlesOrFetchingPastTheRepeat() = runBlocking {
+        val requests = mutableListOf<Int>()
+        val catalog = AniWaveCxCatalog(base, { url ->
+            val page = url.substringAfterLast('=').toInt()
+            requests += page
+            check(page <= 2)
+            widget("updated-dub", page, counted(214703, "0"))
+        }, postNever)
+        val result = catalog.home(1, AniWaveCxShelf.DUBBED)
+        assertTrue(result.cards.isEmpty())
+        assertFalse(result.hasNext)
+        assertEquals(listOf(1, 2), requests)
+    }
+
     @Test fun nativeSearchUsesGraphqlVariablesAndCanonicalWatchLinks() = runBlocking {
         var requestCount = 0
         val catalog = AniWaveCxCatalog(base, getNever) { url, body ->
