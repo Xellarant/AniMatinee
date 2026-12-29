@@ -33,6 +33,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -43,6 +44,10 @@ import org.jsoup.Jsoup
 private const val GUEST_USER_AGENT = "AniMatinee-AniWave/1.0 (CloudStream)"
 private const val CX_ORIGIN = "https://aniwave.cx"
 private val guestCxPlayback = AniWaveCxPlayback()
+private val aniListShortcut = Regex("""(?:al|anilist)(?: +|: *)([0-9]+)""", RegexOption.IGNORE_CASE)
+private val aniListAnimeLink = Regex(
+    """https://anilist\.co/anime/([0-9]+)(?:/[^/?#\s\\]+)?/?""", RegexOption.IGNORE_CASE,
+)
 private val cxWatchPath = Regex("""/watch/(?:([a-z0-9]+(?:-[a-z0-9]+)*)-)?([1-9][0-9]*)/ep-([1-9][0-9]*)""")
 private val videoHeight = Regex("""(?i)\b(\d{3,4})p\b""")
 
@@ -115,6 +120,9 @@ internal class AniWaveProvider(
         listOf(AniWaveShelf.ECCHI, AniWaveShelf.EROTICA).map { MainPageData(name = it.label, data = it.data) }
     override val hasDownloadSupport = false
     override val hasChromecastSupport = false
+
+    override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? =
+        aniWavePlaylistInterceptor(extractorLink)
 
     private val catalog = AniWaveCatalog("https://aniwave.si", get)
     private val playback = AniWavePlayback(get)
@@ -194,6 +202,12 @@ internal class AniWaveProvider(
 
     private suspend fun searchCatalog(query: String): List<SearchResponse> {
         val term = query.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
+        // Only the ID crosses catalogs. Never fetch the supplied link or trust its title slug.
+        val exact = aniListShortcut.matchEntire(term) ?: aniListAnimeLink.matchEntire(term)
+        if (exact != null) {
+            val id = exact.groupValues[1].toIntOrNull()?.takeIf { it > 0 } ?: return emptyList()
+            return searchUrl("$CX_ORIGIN/watch/$id/ep-1")
+        }
         if (term.toHttpUrlOrNull() != null) return searchUrl(term)
         val genre = AniWaveShelf.fromGenreQuery(term)
         val genreSlug = AniWaveShelf.genreSlug(term)

@@ -1,0 +1,41 @@
+{
+  "AniWave": {
+    "version": 230,
+    "fileHash": "sha256-f651e7585592cd2b5e55dba5e51661cd30a88a48471db0577ca9e24dd5f10aaa",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
+    "google_tv": "unknown",
+    "evidence": "Dev 230 from 5194ad7568f8bc4666f9a30d2d12ec680845688c. Cloud passed 182 ordinary tests, package and contract checks and live home. GitHub 51350313763 validated all 14 cases including three widgets, genres, al 1535 -> Death Note, title plots, Blue Box rating, score and voices, five playback/caption paths and network. Fixtures cover classics, artwork, search, episodes, editions and bookmarks. No new regression observed. Supplemental host check failed 2 of 9 because proxy CONNECT returned 403 for vidcloud.stream and vidcloud.pro. Those hosts remain unverified. Direct cloud AniList remains blocked. Prior Chuhai Lips 2–8 gaps and unsupported hosts remain limitations. Recheck host availability and collect owner Google TV search, playback, seeking, resume and caption results for v230."
+  },
+  "Cineverse": {
+    "version": 147,
+    "fileHash": "sha256-f086b064faec6d52c78f66d6c77abf874b8e758d5794f34af245d0812d21eaff",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
+    "google_tv": "unknown",
+    "evidence": "Dev 147 from 2f4806b7f18aabac8e52058e4c856b8c6fb2aac7. Unchanged inputs tested at 5194ad7. 19 ordinary tests covered packaged contracts, both brands' search, canonical titles, episode navigation, ratings, artwork and the website playback message. Live homes and preview passed for RetroCrush and Midnight Pulp including title identity, plots, poster, backdrop and episode art. In-app playback remains unavailable by design. No new regression observed. Owner should confirm both catalogs, detail navigation and website guidance on Google TV for v147."
+  },
+  "PlutoTV": {
+    "version": 139,
+    "fileHash": "sha256-c3df0c546bb3d0960cb5a223448e07f8fa62a9e1f249cbcd61803f3c449152bf",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
+    "google_tv": "unknown",
+    "evidence": "Dev 139 from e6084168dbc60c2fdbbf771896b176d5d9cd8ad3. Unchanged inputs tested at 5194ad7. 16 ordinary tests covered package contract, English shelf, search, movie and episode bookmarks, artwork and playback routing. Live home passed. A separate Yu-Gi-Oh! search loaded the matching series, poster, description and named episode bookmark. US guest probe passed 9/9 including both master/media playlist pairs. No new regression observed. Region and playlist availability can vary. No keys or segments requested. Owner should confirm v139 playback, seeking, resume and available captions on Google TV."
+  }
+}

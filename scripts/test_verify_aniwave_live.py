@@ -6,6 +6,26 @@ import xml.etree.ElementTree as ET
 from verify_aniwave_live import PACKAGE, REQUIRED, verify
 
 
+# Keep the established minimum independent of the validator's fixture generator.
+# Additional checks are welcome, but swapping a required case must fail CI.
+BASELINE = {
+    "AniWaveCatalogLiveTest": {
+        "blueBoxHasItsTitleDescription", "aristocratSeasonThreeHasItsTitleDescription",
+        "fullClearingHasItsTitleDescription", "ecchiShelfReturnsTitles",
+        "eroticaShelfReturnsTitles", "genreFiltersReturnDifferentLists",
+        "homeWidgetsReturnTitledItems", "aniListIdSearchFindsDeathNote",
+    },
+    "AniWaveLivePlaybackTest": {
+        "bookmarkReachesMediaAndCaptions[stream title / One Piece 1 sub]",
+        "bookmarkReachesMediaAndCaptions[stream episode / One Piece 2 dub]",
+        "bookmarkReachesMediaAndCaptions[bz alias / One Piece 2 sub]",
+        "bookmarkReachesMediaAndCaptions[classic / Death Note 1 sub]",
+        "bookmarkReachesMediaAndCaptions[season / Solo Leveling 2 episode 1 dub]",
+    },
+    "AniWaveNetworkCheckTest": {"compareJvmRequests"},
+}
+
+
 class VerifyAniWaveLiveTest(unittest.TestCase):
     def setUp(self):
         self.workspace = tempfile.TemporaryDirectory()
@@ -27,7 +47,23 @@ class VerifyAniWaveLiveTest(unittest.TestCase):
 
     def test_complete_real_cases_pass(self):
         result = verify(self.directory)
-        self.assertEqual(sum(item["required_passed"] for item in result.values()), 13)
+        for name, cases in BASELINE.items():
+            self.assertLessEqual(cases, REQUIRED[name])
+            self.assertGreaterEqual(result[name]["required_passed"], len(cases))
+
+    def test_same_count_substitution_cannot_replace_an_established_case(self):
+        for name, cases in BASELINE.items():
+            path = self.path(name)
+            original = path.read_bytes()
+            for case in sorted(cases):
+                with self.subTest(suite=name, case=case):
+                    root = ET.fromstring(original)
+                    target = next(item for item in root.findall("testcase") if item.get("name") == case)
+                    target.set("name", "unrelatedPassingCase")
+                    ET.ElementTree(root).write(path)
+                    with self.assertRaisesRegex(ValueError, "Missing or duplicated required cases"):
+                        verify(self.directory)
+            path.write_bytes(original)
 
     def test_zero_cases_cannot_pass_using_success_counters(self):
         self.change(lambda root: [root.remove(case) for case in list(root)])
@@ -82,7 +118,8 @@ class VerifyAniWaveLiveTest(unittest.TestCase):
             ET.SubElement(root, "testcase", name="additionalCatalogGuard")
             root.set("tests", str(len(root)))
         self.change(add)
-        self.assertEqual(verify(self.directory)["AniWaveCatalogLiveTest"]["total_passed"], 8)
+        self.assertEqual(verify(self.directory)["AniWaveCatalogLiveTest"]["total_passed"],
+                         len(REQUIRED["AniWaveCatalogLiveTest"]) + 1)
 
 
 if __name__ == "__main__":

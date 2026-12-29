@@ -1,0 +1,41 @@
+{
+  "AniWave": {
+    "version": 253,
+    "fileHash": "sha256-6e45e3a2b516d92746193f4d7cc700b78c318522a3954f3b92d68c3f8a7a2fed",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
+    "google_tv": "unknown",
+    "evidence": "v253 from a683b85728213b15a74e651f5592525bd60fe75b, publication 52320883505. Signed release, catalog and package inputs verified. 192 ordinary tests including shelf, search, artwork, edition, bookmark, contract and gateway retry coverage. Cloud home passed. Run 52320352682 passed 14/14 including plots, credits, ratings, genres, feeds, ID search and all five playback and caption cases. No new regression observed. Four intermittent playlist 502s on prior master in 52314963338. No gateway failures on this live run. Monitor recurrence. Direct cloud AniList denial, vidcloud.se root 403 and Chuhai Lips 2–8 remain limitations. Confirm navigation, sub/dub, captions, seeking and resume on Google TV."
+  },
+  "Cineverse": {
+    "version": 147,
+    "fileHash": "sha256-f086b064faec6d52c78f66d6c77abf874b8e758d5794f34af245d0812d21eaff",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
+    "google_tv": "unknown",
+    "evidence": "After the earlier blocked run, verified matching signed Dev inputs at d0fb691. No new regression observed. v147 (2f4806b). 19 ordinary tests including package, search, artwork, ratings, navigation and website guidance. Home and preview passed for RetroCrush and Midnight Pulp with identity, plot and images. Website playback only. Check navigation, title details and website guidance on both brands on Google TV. Home and provider live checks repeated successfully on a683b85. Same signed package."
+  },
+  "PlutoTV": {
+    "version": 139,
+    "fileHash": "sha256-c3df0c546bb3d0960cb5a223448e07f8fa62a9e1f249cbcd61803f3c449152bf",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
+    "google_tv": "unknown",
+    "evidence": "After the earlier blocked run, verified matching signed Dev inputs at d0fb691. No new regression observed. v139 (e608416). 16 ordinary tests including package, browse, artwork, bookmarks and playback routing. Live home and Yu-Gi-Oh! series search, details, art, description and episode bookmark passed. US public guest probe 9/9 including playlists only. Availability varies by region. Check navigation, play, seeking, resume and available captions on Google TV. Home and provider live checks repeated successfully on a683b85. Same signed package."
+  }
+}

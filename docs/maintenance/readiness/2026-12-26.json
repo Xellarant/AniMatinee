@@ -1,0 +1,41 @@
+{
+  "AniWave": {
+    "version": 234,
+    "fileHash": "sha256-268140b3a524657f943fd0e70624bbf92bfa6ae19840afe09a0335f559b5f33b",
+    "tests": "unknown",
+    "home": "unknown",
+    "search": "unknown",
+    "metadata": "unknown",
+    "playback": "unknown",
+    "known_issues": "unknown",
+    "regressions": "unknown",
+    "google_tv": "unknown",
+    "evidence": "Dev 234 at builds 07655a5 matched the catalog size and recorded build metadata. Cloud executor unavailable at master 00d7e40. No fresh runtime tests, signature verification or owner device evidence. Live dispatch blocked. Recheck catalog, captions, playback and resume. Prior vidcloud.se 403 and Chuhai Lips gaps remain unverified."
+  },
+  "Cineverse": {
+    "version": 147,
+    "fileHash": "sha256-f086b064faec6d52c78f66d6c77abf874b8e758d5794f34af245d0812d21eaff",
+    "tests": "unknown",
+    "home": "pass",
+    "search": "unknown",
+    "metadata": "unknown",
+    "playback": "unknown",
+    "known_issues": "unknown",
+    "regressions": "unknown",
+    "google_tv": "unknown",
+    "evidence": "Dev 147 at builds 07655a5 matched the catalog size and recorded build metadata. Cloud executor unavailable at master 00d7e40. Same-day GitHub build 51957788022 ran ordinary tests and packaging at 00d7e40. Provider health 51970088099 at a6e8789 confirmed titled home results for RetroCrush and Midnight Pulp (artifact 17919773794). December 28 audit verified the signed package and matching inputs. Only the home probe was verified live. No full day credited. Google TV unconfirmed. The live preview is missing. Playback is website only. Check both brands, navigation and website guidance on Google TV."
+  },
+  "PlutoTV": {
+    "version": 139,
+    "fileHash": "sha256-c3df0c546bb3d0960cb5a223448e07f8fa62a9e1f249cbcd61803f3c449152bf",
+    "tests": "unknown",
+    "home": "pass",
+    "search": "unknown",
+    "metadata": "unknown",
+    "playback": "unknown",
+    "known_issues": "unknown",
+    "regressions": "unknown",
+    "google_tv": "unknown",
+    "evidence": "Dev 139 at builds 07655a5 matched the catalog size and recorded build metadata. Cloud executor unavailable at master 00d7e40. Same-day GitHub build 51957788022 ran ordinary tests and packaging at 00d7e40. Provider health 51970088099 at a6e8789 confirmed titled home results for Pluto TV (artifact 17920084027). December 28 audit verified the signed package and matching inputs. Only the home probe was verified live. No full day credited. Google TV unconfirmed. The live series lookup and US guest playlist checks are missing. Check regional navigation, playback, seeking, resume and captions on Google TV."
+  }
+}

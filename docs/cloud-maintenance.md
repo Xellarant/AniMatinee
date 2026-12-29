@@ -31,9 +31,17 @@ Before wrapping up **every run**, including a partial or failed run, assess each
 
 Pre-existing gaps such as Chuhai Lips 2–8, unsupported players and graceful optional fallback failures may coexist with passing checks when required paths are independently verified. Document an external outage without declaring a regression on that basis alone. If it prevents a required check, use unknown and identify the missing proof. Keep the raw test result visible.
 
-The [readiness reporter](../scripts/readiness.py) verifies signatures, checksums, embedded identity, catalog and current build inputs. It requires at least 72 elapsed hours since publication or the end of the latest failed day, three consecutive successful Los Angeles maintenance dates on the same package, and Google TV confirmation. Device evidence persists for that package until superseded. Missing dates break the streak. A failed check stays blocked until a later pass. Yellow distinguishes gathering evidence from waiting only on Google TV. Red identifies failed checks or regressions. Green candidates can be proposed for weekly owner review. Already-Stable versions need no new promotion.
+### Counting successful maintenance days
 
-The separate nightly Provider health summary reads the latest maintenance records and home reports. Before 06:00 it can use yesterday's completed record. Missing or failed home probes prevent a green recommendation. It never records a daily success or promotes anything.
+The [readiness reporter](../scripts/readiness.py) verifies signatures, checksums, embedded identity, catalog and current build inputs. Track each plugin independently by Dev version and file hash. A Stable recommendation requires three successful Los Angeles maintenance dates on that build, at least 72 hours since publication or the end of the latest confirmed failure day (whichever is later), and successful Google TV verification of that build.
+
+- **Count** at most one day when all seven maintenance checks pass. The count stops at 3/3. Google TV confirmation is a separate requirement and persists for that package until superseded.
+- **Pause** when infrastructure, an external outage or another evidence gap prevents verification. Record the affected checks as `unknown` and explain the blocker. Missing dates and partial runs preserve earned days and elapsed hours. They earn no credit and cannot clear a failure. The report shows the count as paused while current checks are missing and withholds a green recommendation until they pass.
+- **Reset** only the affected plugin on a confirmed failure or a new build. Record a confirmed plugin failure as `fail`, including a failed owner device check. A failure takes precedence over incomplete checks, resets the streak to zero and restarts the 72-hour window at the end of that Los Angeles date. Each failed check stays blocked until it passes. A new version or file hash starts with no days or device credit from earlier packages.
+
+For example, a build with 2/3 days before an executor outage keeps 2/3 throughout the outage. The next complete successful maintenance date brings it to 3/3. Yellow distinguishes gathering evidence from waiting only on Google TV. Red identifies failed checks or regressions. Green candidates can be proposed for weekly owner review. Already-Stable versions need no new promotion.
+
+The separate nightly Provider health summary reads the latest maintenance records and home reports. Before 06:00 it can use yesterday's completed record. Missing, incomplete or failed home probes prevent a green recommendation. Each module must report every provider in the [established inventory](feature-regressions.md), including both RetroCrush and Midnight Pulp for Cineverse. Additional providers are allowed and their failures still count. It never records a daily success or promotes anything.
 
 ## Fresh Actions evidence
 
@@ -45,13 +53,19 @@ Use the `gh` CLI's configured repository connection. Do not put credentials in c
 4. Poll that run within the remaining soft budget, with reasonable intervals, and retain its ID and URL. Queued, missing, timed-out, canceled, skipped or failed results are not passes. Do not automatically rerun a service failure until it turns green.
 5. Require the completed run's `conclusion` to be `success`. Read `GET /repos/Xellarant/AniMatinee/actions/runs/<id>/jobs` and require the completed `playback` job and the step **Verify required live checks passed** to both conclude `success`.
 
-The verification step parses actual JUnit records and requires every established case exactly once: six description and genre assertions, one home-widget check, five playback and caption cases and one JVM network comparison. It rejects absent suites, missing/duplicate cases, inconsistent counts, failures, errors and skips. Extra passing cases are allowed. Its source is [verify_aniwave_live.py](../scripts/verify_aniwave_live.py); focused regressions include zero-test and skipped-description false positives. The normal assertions remain unchanged. A failed test command also fails the workflow before this step.
+The verification step parses actual JUnit records and requires every established case exactly once: six description and genre assertions, one home-widget check, one exact AniList ID search, five playback and caption cases and one JVM network comparison. It rejects absent suites, missing/duplicate cases, inconsistent counts, failures, errors and skips. Extra passing cases are allowed. Its source is [verify_aniwave_live.py](../scripts/verify_aniwave_live.py); focused regressions include zero-test and skipped-description false positives. The normal assertions remain unchanged. A failed test command also fails the workflow before this step.
 
 GitHub's run and job APIs provide the mandatory proof. Azure artifact downloads have been denied from cloud, so they are optional for review rather than required for orchestration. Do not fall back to a cached artifact or infer success from an HTTP 200 response to the dispatch API. If dispatch or job-proof access fails, report the gate as blocked and retain the local job until migration is verified.
 
 ## Cloud checks and cutover
 
-Cloud retains ordinary suites, packaged-provider contracts, relevant packaging checks, documentation/install checks, three live provider-home cases, the Cineverse preview and the separate Pluto US guest probe. GitHub runs 13 AniWave cases. The home-widget check requires titled items from English Dubbed, Trending and Recently Subbed. Together with the four cloud cases, this brings the required total to 17. Keep the cold description matrix on GitHub.
+Cloud retains ordinary suites, packaged-provider contracts, relevant packaging checks, documentation/install checks, three live provider-home cases, the Cineverse preview, Pluto series metadata and the separate Pluto US guest probe. GitHub runs 14 AniWave cases. The home-widget check requires titled items from English Dubbed, Trending and Recently Subbed. Together with the five cloud cases, this brings the required total to 19. Keep the cold description matrix on GitHub.
+
+Run the Pluto provider check in the US alongside the separate guest playlist probe. Require one passing JUnit case with zero skips. It searches for Yu-Gi-Oh!, opens the matching series and verifies title identity, plot, artwork and a named episode bookmark. If the catalog differs by region, record the actual region and missing evidence. This test never starts playback.
+
+```sh
+PLUTO_LIVE_METADATA=1 bash gradlew --no-daemon -PaniMatineeModules=PlutoTV :PlutoTV:testDebugUnitTest --tests org.animatinee.pluto.PlutoLiveMetadataTest --rerun
+```
 
 Use `existing_chat` mode from the already attached maintenance cloud chat. Our `new_chat` probe started without an execution environment; returning to the attached chat preserved the exact saved cloud configuration. Keep that chat's AniMatinee environment attached. Verify the saved record through `peek`, including its target thread, environment configuration, timezone, next occurrence and full prompt. An update response can omit inherited environment details even when read-back supplies them.
 

@@ -18,6 +18,12 @@ LA = ZoneInfo("America/Los_Angeles")
 REPO = "Xellarant/AniMatinee"
 # Public signing identity independently checked against Dev 139, 147 and 213.
 CERT = "0e0cce8660f925653ecc0c672b8dce4c3614a3f3a58e5c601a943de9cc0f6add"
+# Independent minimum inventory from docs/feature-regressions.md.
+REQUIRED_HOMES = {
+    "AniWave": {"AniWave"},
+    "Cineverse": {"RetroCrush", "Midnight Pulp"},
+    "PlutoTV": {"Pluto TV"},
+}
 CHECKS = ("tests", "home", "search", "metadata", "playback", "known_issues", "regressions")
 ERRORS = (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError, zipfile.BadZipFile)
 
@@ -57,33 +63,35 @@ def assess(rows, published, now, nightly=None):
     device = "unknown"
     since = published
     unresolved = set()
+    streak = 0
     for date, row in sorted(rows.items()):
         if date > day:
             continue
-        for key in (*CHECKS, "google_tv"):
-            if row[key] == "fail":
-                unresolved.add(key)
-                # Daily records have no time of day. Count from the end of the failure day.
-                end = datetime.combine(date + timedelta(days=1), datetime.min.time(), LA)
-                since = max(since, end.astimezone(timezone.utc))
-            elif row[key] == "pass":
-                unresolved.discard(key)
+        # history() limits these records to one exact build. Only confirmed
+        # failures reset its credit. Missing or partial days earn nothing.
+        failed = {key for key in (*CHECKS, "google_tv") if row[key] == "fail"}
+        unresolved.update(failed)
+        unresolved.difference_update(key for key in (*CHECKS, "google_tv") if row[key] == "pass")
+        if failed:
+            streak = 0
+            # Daily records have no time of day. Count from the end of the failure day.
+            end = datetime.combine(date + timedelta(days=1), datetime.min.time(), LA)
+            since = max(since, end.astimezone(timezone.utc))
+        elif all(row[key] == "pass" for key in CHECKS):
+            streak = min(streak + 1, 3)
         if row["google_tv"] != "unknown":
             device = row["google_tv"]
 
-    streak = 0
-    while streak < 3:
-        row = rows.get(day - timedelta(days=streak), {})
-        if any(row.get(key) != "pass" for key in CHECKS) or row.get("google_tv") == "fail":
-            break
-        streak += 1
     hours = max(0, int((now - since).total_seconds() // 3600))
     pending = [key for key in CHECKS if latest.get(key, "unknown") == "unknown"]
+    progress = f"{streak}/3 days"
+    if pending and not unresolved:
+        progress += " (paused)"
     if nightly and nightly != "pass":
         pending.append("nightly home " + nightly)
     if hours < 72 or streak < 3:
         pending.append("observation incomplete")
-    details = [f"{hours}h/72h", f"{streak}/3 days", "Google TV " + device]
+    details = [f"{hours}h/72h", progress, "Google TV " + device]
     if unresolved:
         details.append("failed " + ", ".join(sorted(unresolved)))
     if pending:
@@ -104,7 +112,11 @@ def probe(reports, name):
         return None
     try:
         rows = health.read_report(reports / f"health-{name}/report.json")
-        return "failed" if any(row["failure"] for row in rows) else "pass"
+        if any(row["failure"] for row in rows):
+            return "failed"
+        if not REQUIRED_HOMES.get(name, set()).issubset({row["provider"] for row in rows}):
+            return "incomplete"
+        return "pass"
     except ERRORS:
         return "missing"
 
