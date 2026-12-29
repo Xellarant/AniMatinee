@@ -33,6 +33,11 @@ internal data class AniWaveCxOptions(
     val failures: List<AniWaveFailure> = emptyList(),
 )
 
+/** Per-episode flags are independent of the API's generic ready-server labels. */
+internal data class AniWaveCxAudio(val sub: Boolean?, val hardsub: Boolean?, val dub: Boolean?) {
+    fun permits(dubbed: Boolean): Boolean? = if (dubbed) dub else sub
+}
+
 @Suppress("UNUSED_PARAMETER") // Keep the provider's title/MAL hint callback signature compatible.
 internal class AniWaveCxPlayback internal constructor(
     getFrame: suspend (String) -> String,
@@ -57,10 +62,18 @@ internal class AniWaveCxPlayback internal constructor(
     private val requests = Semaphore(3)
     private val frames = AniWaveFramePlayback(getFrame, fetchFrame)
 
+    // One normal pre-resolve, without fetching player frames or media. Missing flags stay unknown.
+    suspend fun audioAvailability(mediaId: Int, episode: Int): AniWaveCxAudio? {
+        if (mediaId <= 0 || episode <= 0) return null
+        return request(mediaId, episode, "sub", "").fields?.audio()
+            ?.takeIf { it.sub != null || it.hardsub != null || it.dub != null }
+    }
+
     // A catalog check uses only the initial player reply. Playback resolves fresh links and mirrors.
     suspend fun hasDub(mediaId: Int, episode: Int, titleHint: String): Boolean {
         if (mediaId <= 0 || episode <= 0) return false
         val first = request(mediaId, episode, "dub", "").fields ?: return false
+        if (first.audio().dub == false) return false
         return options(first, first.readyServers("dub"), mediaId, episode, "dub").streams.isNotEmpty()
     }
 
@@ -75,6 +88,7 @@ internal class AniWaveCxPlayback internal constructor(
         suspend fun player(server: String) = request(mediaId, episode, audio, server)
         val initial = player("")
         val first = initial.fields ?: return AniWaveCxOptions(failures = listOfNotNull(initial.failure))
+        if (first.audio().permits(dubbed) == false) return AniWaveCxOptions(failures = listOf(audioFailure(dubbed, first.origin)))
         val servers = first.readyServers(audio)
         val alternatives = servers.keys.filter { it != first.text(4) }.take(8)
         val replies = coroutineScope {
@@ -123,6 +137,11 @@ internal class AniWaveCxPlayback internal constructor(
     private data class PlayerReply(val fields: Fields? = null, val failure: AniWaveFailure? = null)
 
     private fun failure(problem: AniWaveProblem, origin: URI = site) = AniWaveFailure.at(AniWaveStage.PLAYER, origin.toString(), problem)
+    private fun audioFailure(dubbed: Boolean, origin: URI) = failure(
+        if (dubbed) AniWaveProblem.NO_DUB else AniWaveProblem.NO_SUB, origin)
+
+    private fun Fields.audio() = AniWaveCxAudio(flag(12), flag(13), flag(14))
+    private fun Fields.flag(field: Int): Boolean? = when (number(field)) { 0L -> false; 1L -> true; else -> null }
 
     private suspend fun request(mediaId: Int, episode: Int, audio: String, server: String): PlayerReply = try {
         val payload = encodeRequest(mediaId, episode, audio, server)
@@ -151,6 +170,8 @@ internal class AniWaveCxPlayback internal constructor(
         rememberFrame: (String, AniWaveRegisteredPlayer) -> Unit = { _, _ -> },
     ): AniWaveCxOptions {
         if (reply.number(1) != 1L) return AniWaveCxOptions(failures = listOf(failure(AniWaveProblem.UNAVAILABLE, reply.origin)))
+        if (reply.audio().permits(audio == "dub") == false) return AniWaveCxOptions(
+            failures = listOf(audioFailure(audio == "dub", reply.origin)))
         val native = reply.nativeStreams(servers)
         if (reply.text(11) != "frame") return AniWaveCxOptions(native,
             failures = if (native.isEmpty()) listOf(failure(AniWaveProblem.NO_SOURCES, reply.origin)) else emptyList())

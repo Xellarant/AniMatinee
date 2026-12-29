@@ -42,6 +42,51 @@ class AniWaveCxPlaybackTest {
     private val video = "/api/m?k=fixture%2Bvideo%3D&delivery=public%2Fstream"
     private val captions = "/api/m?k=fixture%2Bcaptions%3D"
 
+    @Test fun explicitMissingDubOverridesReadyServersAndVideoWithoutFetchingFramesOrAlternatives() = runBlocking {
+        var calls = 0
+        val resolver = AniWaveCxPlayback(getFrame = { error("Unavailable audio fetched a frame") }, post = {
+            calls++
+            defaultReply + n(12, 1) + n(13, 1) + n(14, 0) + server("mc", "Other ready mirror") + source(video)
+        })
+        assertFalse(resolver.hasDub(214703, 1, "Ghost Meets Gal"))
+        val result = resolver.resolve(214703, 1, true, "Ghost Meets Gal")
+        assertTrue(result.streams.isEmpty())
+        assertEquals(AniWaveProblem.NO_DUB, result.failures.single().problem)
+        assertEquals(2, calls)
+    }
+
+    @Test fun availabilityReadsExactEpisodeFlagsWithoutResolvingFramesAndDoesNotGuessMissingFlags() = runBlocking {
+        val reply = status("fm", audio = "sub", episode = 4, mode = "frame") +
+            server("fm", "Frame", mode = "frame", audio = "sub") + source("https://strm.cx/frame", mode = "frame")
+        var flags = n(12, 1) + n(13, 0) + n(14, 0)
+        val resolver = AniWaveCxPlayback(getFrame = { error("Availability fetched a frame") }, post = { request ->
+            assertArrayEquals(n(1, 77) + n(2, 4) + s(3, "sub"), request)
+            reply + flags
+        })
+        assertEquals(AniWaveCxAudio(true, false, false), resolver.audioAvailability(77, 4))
+        flags = n(14, 2)
+        assertEquals(null, resolver.audioAvailability(77, 4))
+    }
+
+    @Test fun subAbsenceDoesNotOverrideAvailableDubAndWrongAvailabilityEpisodeIsIgnored() = runBlocking {
+        val flags = n(12, 0) + n(13, 1) + n(14, 1)
+        assertEquals(1, AniWaveCxPlayback { defaultReply + flags + source(video) }.resolve(77, 1, true, "").streams.size)
+        val sub = AniWaveCxPlayback { status("by", audio = "sub") + flags + source(video) }.resolve(77, 1, false, "")
+        assertEquals(AniWaveProblem.NO_SUB, sub.failures.single().problem)
+        assertEquals(null, AniWaveCxPlayback { status("by", audio = "sub", episode = 2) + flags }.audioAvailability(77, 1))
+    }
+
+    @Test fun alternativeReplyCannotOverrideItsExplicitMissingAudioFlag() = runBlocking {
+        val initial = n(1, 77) + n(2, 1) + s(3, "dub")
+        val resolver = AniWaveCxPlayback { request ->
+            if (request.contentEquals(initial)) defaultReply + server("mc", "MyCloud")
+            else status("mc") + n(14, 0) + source(video)
+        }
+        val result = resolver.resolve(77, 1, true, "")
+        assertTrue(result.streams.isEmpty())
+        assertTrue(result.failures.any { it.problem == AniWaveProblem.NO_DUB })
+    }
+
     @Test fun dubAvailabilityUsesOneDefaultRequestAndNeverRequestsOtherMirrors() = runBlocking {
         val title = "Solo Leveling Season 2"
         val expected = n(1, 176496) + n(2, 13) + s(3, "dub")

@@ -108,9 +108,11 @@ internal class AniWaveProvider(
     private val get: suspend (String) -> String,
     postJson: suspend (String, String) -> String,
     hasCxDub: suspend (Int, Int, String) -> Boolean = guestCxPlayback::hasDub,
+    audioCx: (suspend (Int, Int) -> AniWaveCxAudio?)? = null,
     private val resolveCx: suspend (Int, Int, Boolean, String, Int?) -> AniWaveCxOptions = guestCxPlayback::resolve,
 ) : MainAPI() {
-    constructor(get: suspend (String) -> String = ::aniWaveGuestPage) : this(get, ::aniWaveGuestJson)
+    constructor(get: suspend (String) -> String = ::aniWaveGuestPage) : this(
+        get, ::aniWaveGuestJson, audioCx = guestCxPlayback::audioAvailability)
     override var name = "AniWave"
     override var mainUrl = CX_ORIGIN
     override var lang = "en"
@@ -132,6 +134,7 @@ internal class AniWaveProvider(
     private val streamPlayback = AniWaveStreamPlayback()
     private val match = AniWaveDubMatch(cx::search, cx::detail, cx.verifiedTitles)
     private val dubGaps = AniWaveDubGaps(hasCxDub)
+    private val audioCatalog = audioCx?.let { AniWaveAudioCatalog(it) }
 
     private val AniWaveKind.tvType: TvType
         get() = when (this) {
@@ -364,22 +367,34 @@ internal class AniWaveProvider(
 
     private suspend fun cxDetail(original: AniWaveCxDetail, url: String, edition: CxEdition): LoadResponse {
         val detail = cx.withDescription(original)
+        val requested = cxWatch(url)?.number ?: streamWatch(url)?.number ?: detail.episodes.firstOrNull()?.number ?: 1
+        val audio = if (edition == CxEdition.ALL) emptyMap() else
+            audioCatalog?.check(detail.card.id, detail.episodes.map { it.number }, requested).orEmpty()
+        val episodes = detail.episodes.filter { audio[it.number]?.permits(edition == CxEdition.DUB) != false }
+        val omitted = detail.episodes.size - episodes.size
         val item = detail.card
         val type = cxType(item.format)
         val response = if (type == TvType.AnimeMovie && detail.episodes.size <= 1) {
-            val ep = detail.episodes.singleOrNull()
+            val ep = episodes.singleOrNull()
             newMovieLoadResponse(item.title, url, type, dataUrl = ep?.let { cxEpisodeUrl(item, it.number, edition) }.orEmpty())
         } else {
             newAnimeLoadResponse(item.title, url, type) {
-                // The metadata lists episode numbers. Only a playback response confirms the audio for an episode.
-                addEpisodes(DubStatus.None, detail.episodes.map { ep -> cxEpisode(detail, ep, edition) })
+                // Unchecked editions remain unverified; explicit per-episode absence never becomes a bookmark.
+                addEpisodes(DubStatus.None, episodes.map { ep -> cxEpisode(detail, ep, edition) })
             }
         }
         response.posterUrl = item.poster
         response.backgroundPosterUrl = detail.banner
+        val audioName = if (edition == CxEdition.DUB) "English dub" else "Subbed audio"
         val notices = listOfNotNull(detail.catalogFallbackNotice,
             "AniWave.cx lists no episodes for this title.".takeIf { detail.episodes.isEmpty() && detail.catalogFallbackNotice == null },
-            "English dub availability is checked when you play an episode.".takeIf { detail.episodes.isNotEmpty() && edition == CxEdition.DUB })
+            "$audioName is not listed for episode $requested.".takeIf { audio[requested]?.permits(edition == CxEdition.DUB) == false },
+            "$audioName is not listed for any of these episodes. Open the unfiltered title to check other audio options."
+                .takeIf { omitted > 0 && episodes.isEmpty() },
+            "$omitted episode(s) without $audioName were omitted from this edition.".takeIf { omitted > 0 && episodes.isNotEmpty() },
+            "English dub availability is checked when you play an episode.".takeIf {
+                edition == CxEdition.DUB && episodes.any { audio[it.number]?.dub == null }
+            })
         response.plot = if (notices.isEmpty()) detail.plot else (notices + listOfNotNull(detail.plot)).joinToString("\n\n")
         response.year = detail.year
         response.tags = detail.genres
@@ -454,6 +469,12 @@ internal class AniWaveProvider(
         }
         cxWatch(canonical)?.let { watch ->
             if (loadCxLinks(watch, subtitleCallback, callback, failures)) return true
+            if (watch.edition != CxEdition.ALL && failures.any {
+                    it.problem == if (watch.edition == CxEdition.DUB) AniWaveProblem.NO_DUB else AniWaveProblem.NO_SUB
+                }) {
+                val audioName = if (watch.edition == CxEdition.DUB) "English dub" else "Subbed audio"
+                throw ErrorLoadingException("$audioName is not listed for episode ${watch.number}. " + aniWaveFailureMessage(failures, ""))
+            }
             val streamEpisode = available { streamFallback(watch) }
             if (streamEpisode != null) {
                 val options = streamPlayback.resolve(streamEpisode)

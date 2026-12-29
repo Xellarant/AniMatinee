@@ -27,6 +27,23 @@ class AniWaveCatalogLiveTest {
         assertTrue("Unexpected catalog identity", result.url == "https://aniwave.cx/watch/death-note-1535/ep-1")
     }
 
+    @Test(timeout = 180_000) fun ghostEpisodeOneDubListingHonorsLiveAudioFlag() = live {
+        val audio = AniWaveCxPlayback().audioAvailability(214703, 1)
+        assertTrue("Missing explicit Ghost audio availability", audio?.sub != null && audio.dub != null)
+        val url = "https://aniwave.cx/watch/ghost-meets-gal-214703/ep-1#dub"
+        val provider = AniWaveProvider()
+        val detail = provider.load(url) as com.lagradost.cloudstream3.AnimeLoadResponse
+        val offered = detail.episodes.values.flatten().any { it.episode == 1 }
+        org.junit.Assert.assertEquals("Dub listing disagrees with explicit episode availability", audio?.dub, offered)
+        if (audio?.dub == false) {
+            val error = org.junit.Assert.assertThrows(com.lagradost.cloudstream3.ErrorLoadingException::class.java) {
+                runBlocking { provider.loadLinks(url, false, {}, {}) }
+            }
+            assertTrue("Missing audio-specific error", error.message.orEmpty().contains("English dub is not listed for episode 1"))
+            assertFalse("Unavailable audio must not fetch a player frame", error.message.orEmpty().contains("player frame"))
+        }
+    }
+
     @Test(timeout = 180_000) fun homeWidgetsReturnTitledItems() = live {
         val widgets = AniWaveCxShelf.entries.filter { it.tab != null }
         val required = setOf("English Dubbed", "Trending", "Recently Subbed")
