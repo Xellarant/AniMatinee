@@ -29,9 +29,25 @@ class AniWaveStreamCatalogTest {
           <div id="w-servers">
             <li data-url="https://ntwwju5fb.org/e/rxu8x08r9ru7" data-type="sub">BYFMS</li>
             <li data-url="https://playmogo.com/e/jim37ttxr5jp" data-type="sub">DGHG</li>
+            <li data-url="https://mfw09.org/e/english-dub" data-type="dub">MGCLD</li>
+            <li data-url="https://mfw09.org/e/english-dub" data-type="dub">MGCLD duplicate</li>
           </div>
         </div>
     """.trimIndent()
+
+    private val episodeTwo = title
+        .replace(
+            """data-id="81553" data-slug="one-piece-81553">""",
+            """data-id="81553" data-slug="one-piece-81553" data-ep="2">""",
+        )
+        .replace(
+            """<a href="/watch/one-piece-81553/ep-1" data-num="1">1</a>""",
+            """<a href="/watch/one-piece-81553/ep-1" data-num="1">1</a>
+            <a href="/watch/one-piece-81553/ep-2" data-num="2">2</a>""",
+        )
+        .replace("https://ntwwju5fb.org/e/rxu8x08r9ru7", "https://ntwwju5fb.org/e/episode-two-sub")
+        .replace("https://playmogo.com/e/jim37ttxr5jp", "https://playmogo.com/e/episode-two-sub")
+        .replace("https://mfw09.org/e/english-dub", "https://mfw09.org/e/episode-two-dub")
 
     @Test
     fun listingPreservesStreamIdentityAndPoster() = runBlocking {
@@ -53,10 +69,45 @@ class AniWaveStreamCatalogTest {
         assertEquals(1999, detail.year)
         assertEquals(listOf(1), detail.episodes.map { it.number })
         assertEquals(
-            listOf("ntwwju5fb.org", "playmogo.com"),
+            listOf("ntwwju5fb.org", "playmogo.com", "mfw09.org"),
             detail.episodes.single().servers.map { java.net.URI(it.url).host },
         )
-        assertTrue(detail.episodes.single().servers.all { it.dubbed == false })
+        assertEquals(listOf(false, false, true), detail.episodes.single().servers.map { it.dubbed })
+    }
+
+    @Test
+    fun editionBookmarkFiltersServersAndKeepsTheRequestedEdition() = runBlocking {
+        val catalog = AniWaveStreamCatalog { title }
+        val sub = catalog.fullDetail(requireNotNull(streamWatch("https://aniwaves.stream/watch/one-piece-81553#sub")))
+        val dub = catalog.fullDetail(requireNotNull(streamWatch("https://aniwaves.stream/watch/one-piece-81553#dub")))
+        requireNotNull(sub)
+        requireNotNull(dub)
+
+        assertEquals(
+            listOf("ntwwju5fb.org", "playmogo.com"),
+            sub.episodes.single().servers.map { java.net.URI(it.url).host },
+        )
+        assertTrue(sub.episodes.single().servers.all { it.dubbed == false })
+        assertEquals(listOf("mfw09.org"), dub.episodes.single().servers.map { java.net.URI(it.url).host })
+        assertTrue(dub.episodes.single().servers.all { it.dubbed == true })
+    }
+
+    @Test
+    fun episodeDetailsFetchTheSelectedEpisodePageForItsServers() = runBlocking {
+        val requested = "https://aniwaves.stream/watch/one-piece-81553/ep-2#sub"
+        val requests = mutableListOf<String>()
+        val catalog = AniWaveStreamCatalog { url ->
+            requests += url
+            episodeTwo
+        }
+        val detail = catalog.fullDetail(requireNotNull(streamWatch(requested)))
+        requireNotNull(detail)
+
+        assertEquals(listOf("https://aniwaves.stream/watch/one-piece-81553/ep-2"), requests)
+        assertEquals(
+            listOf("ntwwju5fb.org", "playmogo.com"),
+            detail.episodes.single { it.number == 2 }.servers.map { java.net.URI(it.url).host },
+        )
     }
 
     @Test
@@ -78,6 +129,25 @@ class AniWaveStreamCatalogTest {
         val episode = loaded.episodes.getValue(DubStatus.None).single()
         assertEquals("https://aniwaves.stream/watch/one-piece-81553/ep-1", episode.data)
         assertEquals(1, episode.episode)
+    }
+
+    @Test
+    fun providerUsesEditionAwareBookmarksForNativeStreamEpisodes() = runBlocking {
+        val provider = AniWaveProvider(
+            get = { title },
+            postJson = { _, _ -> error("AniWave.cx must not be queried for native stream metadata") },
+        )
+        val sub = provider.load("https://aniwaves.stream/watch/one-piece-81553#sub") as AnimeLoadResponse
+        val dub = provider.load("https://aniwaves.stream/watch/one-piece-81553#dub") as AnimeLoadResponse
+
+        assertEquals(
+            "https://aniwaves.stream/watch/one-piece-81553/ep-1#sub",
+            sub.episodes.getValue(DubStatus.Subbed).single().data,
+        )
+        assertEquals(
+            "https://aniwaves.stream/watch/one-piece-81553/ep-1#dub",
+            dub.episodes.getValue(DubStatus.Dubbed).single().data,
+        )
     }
 
     @Test

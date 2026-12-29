@@ -61,6 +61,7 @@ class AniWaveUrlRoutingTest {
         get = { url ->
             when (url) {
                 streamUrl -> public
+                in streamUrlEpisodeUrls() -> public
                 "https://aniwave.cx/api-proxy/info/77?source=anilist" -> detail
                 else -> error("Unexpected catalog or player URL: $url")
             }
@@ -71,6 +72,9 @@ class AniWaveUrlRoutingTest {
         },
         resolveCx = resolve,
     )
+
+    private fun streamUrlEpisodeUrls(): Set<String> =
+        setOf(1, 2, 3).map { "$streamUrl/ep-$it" }.toSet()
 
     @Test fun equivalentHttpsUrlsKeepTheirOwnCatalogAndLocalBookmarkData() {
         assertEquals("https://aniwave.cx/watch/example-77/ep-1#dub", aniWaveUrl("HTTPS://ANIWAVE.CX:443/watch/example-77/ep-1/#dub").toString())
@@ -126,8 +130,9 @@ class AniWaveUrlRoutingTest {
             episodeRow(3, "/watch/other-900/ep-3") + episodeRow(4, "/watch/example-900/ep-5") +
             episodeRow(6, "https://other.invalid/watch/example-900/ep-6") +
             episodeRow(7, "https://guest@aniwaves.stream/watch/example-900/ep-7")
+        val requests = mutableListOf<String>()
         val catalog = AniWaveStreamCatalog { url ->
-            assertEquals(streamUrl, url)
+            requests += url
             publicTitle(rows = rows)
         }
         val title = requireNotNull(catalog.detail(requireNotNull(streamWatch(streamUrl))))
@@ -136,6 +141,7 @@ class AniWaveUrlRoutingTest {
         assertEquals("TV", title.format)
         assertEquals(setOf(1), title.episodes)
         assertNull(catalog.detail(requireNotNull(streamWatch("$streamUrl/ep-2"))))
+        assertEquals(listOf(streamUrl, "$streamUrl/ep-2"), requests)
 
         for (html in listOf(
             publicTitle(id = 77), publicTitle(slug = "another-900"),

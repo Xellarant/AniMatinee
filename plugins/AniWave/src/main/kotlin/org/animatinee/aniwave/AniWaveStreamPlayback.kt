@@ -6,6 +6,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.extractorApis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
@@ -25,39 +26,47 @@ internal class AniWaveStreamPlayback(
         val subtitles = mutableListOf<AniWaveCxSubtitle>()
         val failures = mutableListOf<AniWaveFailure>()
         for (server in episode.servers) {
-            val frame = server.url.toHttpUrlOrNull() ?: continue
-            if (!frame.isHttps || frame.port != 443 || frame.username.isNotEmpty() ||
-                frame.password.isNotEmpty() || frame.fragment != null
-            ) continue
-            val api = apis.lastOrNull { it.mainUrl.removeSuffix("/") == frame.origin() }
+            val frame = valid(server.url) ?: run {
+                failures += AniWaveFailure.at(AniWaveStage.FRAME, server.url, AniWaveProblem.INVALID)
+                continue
+            }
+            val api = apis.lastOrNull { normalizedOrigin(it.mainUrl) == frame.origin() }
                 ?: run {
                     failures += AniWaveFailure.at(AniWaveStage.FRAME, server.url, AniWaveProblem.NO_SOURCES)
                     continue
                 }
             try {
-                withTimeoutOrNull(12_000) {
-                    api.getUrl(server.url, episode.url, { track ->
-                        if (valid(track.url)) subtitles += AniWaveCxSubtitle(track.url, track.lang, track.headers.orEmpty())
+                val before = streams.size
+                val completed = withTimeoutOrNull(12_000) {
+                    api.getUrl(frame.toString(), episode.url, { track ->
+                        if (valid(track.url) != null) {
+                            subtitles += AniWaveCxSubtitle(track.url, track.lang, track.headers.orEmpty())
+                        }
                     }, { link ->
-                        if (valid(link.url)) {
-                            val type = if (link.type == ExtractorLinkType.M3U8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                            streams += AniWaveCxStream(
-                                link.url,
-                                server.label ?: frame.host,
-                                link.quality.takeIf { it > 0 }?.let { "${it}p" } ?: "Auto",
-                                link.headers,
-                                link.referer.takeIf { it.isNotBlank() } ?: frame.origin(),
-                                type == ExtractorLinkType.M3U8,
-                            )
+                        if (link.type == ExtractorLinkType.VIDEO || link.type == ExtractorLinkType.M3U8) {
+                            if (valid(link.url) != null) {
+                                streams += AniWaveCxStream(
+                                    link.url,
+                                    serverLabel(server, frame.host),
+                                    link.quality.takeIf { it > 0 }?.let { "${it}p" } ?: "Auto",
+                                    link.headers,
+                                    valid(link.referer)?.toString() ?: frame.origin(),
+                                    link.type == ExtractorLinkType.M3U8,
+                                )
+                            }
                         }
                     })
+                }
+                if (completed == null) {
+                    failures += AniWaveFailure.at(AniWaveStage.FRAME, server.url, AniWaveProblem.TIMEOUT)
+                } else if (streams.size == before) {
+                    failures += AniWaveFailure.at(AniWaveStage.FRAME, server.url, AniWaveProblem.NO_SOURCES)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 failures += AniWaveFailure.at(AniWaveStage.FRAME, server.url, AniWaveProblem.INVALID)
             }
-            if (streams.isNotEmpty()) break
         }
         return AniWaveCxOptions(
             streams.distinctBy { it.url },
@@ -66,9 +75,23 @@ internal class AniWaveStreamPlayback(
         )
     }
 
-    private fun valid(value: String): Boolean = value.toHttpUrlOrNull()?.run {
-        isHttps && port == 443 && username.isEmpty() && password.isEmpty() && fragment == null
-    } == true
+    private fun valid(value: String): HttpUrl? = value.toHttpUrlOrNull()?.takeIf {
+        it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() && it.fragment == null
+    }
 
-    private fun okhttp3.HttpUrl.origin(): String = "${scheme}://${host}"
+    private fun normalizedOrigin(value: String): String? = valid(value)?.takeIf {
+        it.encodedPath == "/" && it.encodedQuery == null
+    }?.origin()
+
+    private fun serverLabel(server: AniWaveStreamServer, host: String): String =
+        listOfNotNull(
+            server.label?.takeIf { it.isNotBlank() },
+            when (server.dubbed) {
+                true -> "English dub"
+                false -> "Subbed"
+                null -> null
+            },
+        ).joinToString(" · ").ifBlank { host }
+
+    private fun HttpUrl.origin(): String = "${scheme}://${host}"
 }
