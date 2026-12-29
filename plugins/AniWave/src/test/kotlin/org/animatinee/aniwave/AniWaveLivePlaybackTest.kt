@@ -24,13 +24,17 @@ class AniWaveLivePlaybackTest(
 ) {
     companion object {
         @JvmStatic @Parameterized.Parameters(name = "{0}")
-        fun cases(): List<Array<Any>> = listOf(
+        fun cases(): List<Array<Any>> = listOf<Array<Any>>(
             arrayOf("stream title / One Piece 1 sub", "https://aniwaves.stream/watch/one-piece-81553#sub", 1, false, false),
             arrayOf("stream episode / One Piece 2 dub", "https://aniwaves.stream/watch/one-piece-81553/ep-2#dub", 2, true, true),
             arrayOf("bz alias / One Piece 2 sub", "https://aniwave.bz/watch/one-piece-21/ep-2#sub", 2, false, false),
             arrayOf("classic / Death Note 1 sub", "https://aniwave.cx/watch/death-note-1535/ep-1#sub", 1, false, false),
             arrayOf("season / Solo Leveling 2 episode 1 dub", "https://aniwave.cx/watch/solo-leveling-season-2-176496/ep-1#dub", 1, true, false),
-        )
+        ).let { cases ->
+            if (System.getenv("ANIMATINEE_GHOST_LIVE") == "1") cases + listOf(arrayOf<Any>(
+                "catalog fallback / Ghost Meets Gal 1 dub", "https://aniwave.cx/watch/ghost-meets-gal-214703/ep-1#dub", 1, true, false,
+            )) else cases
+        }
     }
 
     @Test(timeout = 180_000)
