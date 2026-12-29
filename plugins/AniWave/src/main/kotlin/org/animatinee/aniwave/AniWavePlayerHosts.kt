@@ -7,7 +7,7 @@ package org.animatinee.aniwave
  * [label] is the diagnostics name and never a URL.
  */
 internal enum class AniWaveFrameKind(val label: String) {
-    STRM_CX("strm.cx"), MEGA_PLAY("MegaPlay"), VID_CLOUD("VidCloud");
+    STRM_CX("strm.cx"), MEGA_PLAY("MegaPlay"), VID_CLOUD("VidCloud"), ANI_PM("ani.pm");
 
     companion object {
         // Fixed order keeps diagnostics messages and the health report stable.
@@ -16,6 +16,7 @@ internal enum class AniWaveFrameKind(val label: String) {
             "megaplay.buzz" to MEGA_PLAY, "megaplays.se" to MEGA_PLAY,
             "vidwish.live" to MEGA_PLAY, "vidtube.site" to MEGA_PLAY,
             "vidcloud.se" to VID_CLOUD, "vidcloud.co" to VID_CLOUD, "videostr.net" to VID_CLOUD,
+            "ani.pm" to ANI_PM,
         )
 
         fun of(host: String): AniWaveFrameKind? = HOSTS[host]

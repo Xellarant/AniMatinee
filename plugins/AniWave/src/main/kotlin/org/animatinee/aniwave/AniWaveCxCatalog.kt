@@ -19,8 +19,8 @@ import org.jsoup.Jsoup
 internal enum class AniWaveCxShelf(val label: String, val tab: String? = null) {
     DUBBED("English Dubbed", "updated-dub"),
     CLASSICS("Anime Classics"),
-    TRENDING("Trending on AniWave.cx", "trending"),
-    UPDATED_SUB("Recently Subbed on AniWave.cx", "updated-sub");
+    TRENDING("Trending", "trending"),
+    UPDATED_SUB("Recently Subbed", "updated-sub");
 
     val data: String get() = if (this == DUBBED) name else "CX_$name"
 }
@@ -57,6 +57,7 @@ internal data class AniWaveCxDetail(
     val rating: Double? = null,
     val ageRating: String? = null,
     val cast: List<AniWaveCredit> = emptyList(),
+    val recommendations: List<AniWaveCxCard> = emptyList(),
 )
 
 internal class AniWaveCxCatalog(
@@ -194,6 +195,9 @@ internal class AniWaveCxCatalog(
                 cast = enriched.cast.ifEmpty { listing.cast },
             )
         }
+
+    suspend fun recommendations(detail: AniWaveCxDetail): List<AniWaveCxCard> =
+        descriptions.recommendations(detail)
 
     suspend fun archiveCredits(detail: AniWaveCxDetail) = classification.supplement(detail)
 

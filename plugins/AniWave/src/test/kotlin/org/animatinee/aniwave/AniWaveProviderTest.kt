@@ -58,6 +58,8 @@ class AniWaveProviderTest {
             }
         }
         val sections = provider.mainPage
+        assertTrue(sections.any { it.name == "Trending" })
+        assertTrue(sections.any { it.name == "Recently Subbed" })
         assertEquals("https://aniwave.cx", provider.mainUrl)
         assertEquals("English Dubbed", sections.first().name)
         assertEquals("DUBBED", sections.first().data)
@@ -81,6 +83,55 @@ class AniWaveProviderTest {
     }
 
     @Test
+    fun genreSearchUsesTheGenreRouteAndLeavesPlainTitleSearchUnchanged() = runBlocking {
+        val action = """<div class="postbody"><div class="listupd"><article class="bs"><div class="bsx">
+            <a href="/series/action-title/"><div class="tt"><h2>Action Title</h2></div>
+            <div class="typez">Anime</div></a></div></article></div></div>"""
+        val sciFi = action.replace("action-title", "sci-fi-title").replace("Action Title", "Sci-Fi Title")
+        val sliceOfLife = action.replace("action-title", "slice-of-life-title").replace("Action Title", "Slice of Life Title")
+        val genreRequests = mutableListOf<String>()
+        val genreProvider = AniWaveProvider { url ->
+            genreRequests += url
+            when (url) {
+                "https://aniwave.si/genres/action/" -> action
+                "https://aniwave.si/genres/sci-fi/" -> sciFi
+                "https://aniwave.si/genres/slice-of-life/" -> sliceOfLife
+                "https://aniwave.si/genres/unknown/" -> """<div class="postbody"><div class="listupd"><h3>Not Found</h3></div></div>"""
+                else -> error("Unexpected genre URL: $url")
+            }
+        }
+
+        assertEquals(listOf("Action Title"), genreProvider.search("genre: Action").map { it.name })
+        assertEquals(listOf("Sci-Fi Title"), genreProvider.search("GENRE:Sci Fi").map { it.name })
+        assertEquals(listOf("Slice of Life Title"), genreProvider.search("genre: Slice of Life").map { it.name })
+        assertEquals(
+            listOf(
+                "https://aniwave.si/genres/action/",
+                "https://aniwave.si/genres/sci-fi/",
+                "https://aniwave.si/genres/slice-of-life/",
+            ),
+            genreRequests,
+        )
+        assertTrue(genreProvider.search("genre:unknown").isEmpty())
+
+        val titleRequests = mutableListOf<String>()
+        var titleSearchBody: String? = null
+        val titleProvider = AniWaveProvider(
+            get = { url ->
+                titleRequests += url
+                ""
+            },
+            postJson = { _, body ->
+                titleSearchBody = body
+                """{"data":{"Page":{"media":[]}}}"""
+            },
+        )
+        assertTrue(titleProvider.search("Action").isEmpty())
+        assertEquals(listOf("https://aniwaves.stream/search?keyword=Action"), titleRequests)
+        assertTrue(titleSearchBody.orEmpty().contains(""""search":"Action""""))
+    }
+
+    @Test
     fun animeDetailsExposePreviewsAndTheEpisodePageAsThePlaybackBookmark() = runBlocking {
         val provider = AniWaveProvider({ url ->
             assertEquals(titleUrl, url)
@@ -96,6 +147,35 @@ class AniWaveProviderTest {
         assertEquals(1, episode.episode)
         assertEquals(poster, episode.posterUrl)
         assertEquals(episodeUrl, episode.data)
+    }
+
+    @Test
+    fun cxDetailsExposeValidatedRecommendations() = runBlocking {
+        val provider = AniWaveProvider(
+            get = { url ->
+                assertEquals("https://aniwave.cx/api-proxy/info/7?source=anilist", url)
+                """{"status":"success","data":{"id":7,"title":{"english":"Show"},"format":"TV",
+                    "year":2024,"episodes":[{"episodeNumber":1}]}}"""
+            },
+            postJson = { url, body ->
+                assertEquals("https://aniwave.cx/api/anilist", url)
+                assertTrue(body.contains("recommendations"))
+                """{"data":{"Media":{"id":7,"format":"TV","title":{"english":"Show"},"description":"Plot",
+                    "recommendations":{"nodes":[
+                      {"mediaRecommendation":{"id":8,"type":"ANIME","format":"TV",
+                        "title":{"english":"Related Show"},"coverImage":{"large":"https://img.test/related.jpg"},
+                        "startDate":{"year":2024}}}
+                    ]}}}}"""
+            },
+        )
+
+        val detail = provider.load("https://aniwave.cx/watch/show-7/ep-1") as AnimeLoadResponse
+
+        assertEquals(listOf("Related Show"), detail.recommendations?.map { it.name })
+        assertEquals(
+            "https://aniwave.cx/watch/related-show-8/ep-1",
+            detail.recommendations?.single()?.url,
+        )
     }
 
     @Test

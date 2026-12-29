@@ -217,6 +217,31 @@ class AniWaveCxCatalogTest {
         assertEquals(1, lookups)
     }
 
+    @Test fun verifiedCxDetailsExposeAniListRecommendations() = runBlocking {
+        val catalog = AniWaveCxCatalog(base, {
+            assertEquals("$base/api-proxy/info/7?source=anilist", it)
+            """{"status":"success","data":{"id":7,"title":{"english":"Show"},"format":"TV","year":2024,
+                "episodes":[{"episodeNumber":1}]}}"""
+        }, { url, body ->
+            assertEquals("$base/api/anilist", url)
+            assertTrue(ObjectMapper().readTree(body).path("query").asText().contains("recommendations"))
+            """{"data":{"Media":{"id":7,"format":"TV","title":{"english":"Show"},"description":"Plot",
+                "recommendations":{"nodes":[
+                  {"mediaRecommendation":{"id":8,"type":"ANIME","format":"TV","title":{"english":"Related Show"},
+                    "coverImage":{"large":"https://img.test/related.jpg"},"startDate":{"year":2024}}},
+                  {"mediaRecommendation":{"id":8,"type":"ANIME","format":"TV","title":{"english":"Duplicate"},
+                    "coverImage":{"large":"https://img.test/duplicate.jpg"},"startDate":{"year":2024}}}
+                ]}}}}"""
+        })
+
+        val detail = requireNotNull(catalog.detail("$base/watch/show-7/ep-1"))
+        val displayed = catalog.withDescription(detail)
+
+        assertEquals(listOf(8), displayed.recommendations.map { it.id })
+        assertEquals("$base/watch/related-show-8/ep-1", displayed.recommendations.single().url)
+        assertEquals("https://img.test/related.jpg", displayed.recommendations.single().poster)
+    }
+
     @Test fun unreleasedAndMissingEpisodesDoNotBecomePlayablePlaceholders() = runBlocking {
         for (fields in listOf(
             """"status":"NOT_YET_RELEASED","episodes":[{"episodeNumber":1}]""",

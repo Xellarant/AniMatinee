@@ -12,14 +12,27 @@ import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AniWaveDescriptionsTest {
     private val mapper = ObjectMapper()
-    private fun record(id: Int, plot: String?, relations: String = "", format: String = "TV") =
-        """{"id":$id,"format":"$format","title":{"english":"Series $id"},"description":${mapper.writeValueAsString(plot)},"relations":{"edges":[$relations]}}"""
+    private fun record(
+        id: Int, plot: String?, relations: String = "", format: String = "TV", recommendations: String = "",
+    ) = """{"id":$id,"format":"$format","title":{"english":"Series $id"},"description":${mapper.writeValueAsString(plot)},
+        "relations":{"edges":[$relations]},"recommendations":{"nodes":[$recommendations]}}"""
     private fun parent(id: Int, type: String = "PREQUEL", format: String = "TV") =
         """{"relationType":"$type","node":{"id":$id,"type":"ANIME","format":"$format"}}"""
+    private fun recommendation(
+        id: Int, title: String? = "Recommendation $id", type: String = "ANIME", format: String = "TV",
+        poster: String? = "https://img.test/$id.jpg", year: Int? = 2024,
+    ): String {
+        val titleJson = title?.let(mapper::writeValueAsString) ?: "null"
+        val posterJson = poster?.let(mapper::writeValueAsString) ?: "null"
+        val yearJson = year?.toString() ?: "null"
+        return """{"mediaRecommendation":{"id":$id,"type":"$type","format":"$format",
+            "title":{"english":$titleJson},"coverImage":{"extraLarge":$posterJson},"startDate":{"year":$yearJson}}}"""
+    }
     private fun resolver(records: Map<Int, String>, requests: MutableList<Int> = mutableListOf()) =
         AniWaveDescriptions("https://aniwave.cx") { url, body ->
             assertEquals("https://aniwave.cx/api/anilist", url)
@@ -27,6 +40,62 @@ class AniWaveDescriptionsTest {
             requests += id
             """{"data":{"Media":${records.getValue(id)}}}"""
         }
+
+    @Test fun recommendationsAreValidatedDeduplicatedExcludedAndBounded() = runBlocking {
+        val rows = listOf(
+            recommendation(7, "Current title"),
+            recommendation(8, "A Movie", format = "MOVIE"),
+            recommendation(8, "A Movie duplicate"),
+            recommendation(9, "A Manga", type = "MANGA"),
+            recommendation(10, "A Music Video", format = "MUSIC"),
+            recommendation(11, null),
+            recommendation(12, "Unsafe poster", poster = "http://img.test/unsafe.jpg"),
+            recommendation(13), recommendation(14), recommendation(15), recommendation(16),
+            recommendation(17), recommendation(18), recommendation(19),
+        )
+        val detail = AniWaveCxDetail(
+            AniWaveCxCard(7, "Current title", "https://aniwave.cx/watch/current-title-7/ep-1", null, "TV", 2024, listOf("Current title")),
+            null, null, 2024, emptyList(), null, emptyList(),
+        )
+        val enriched = resolver(
+            mapOf(7 to record(7, "Plot", recommendations = rows.joinToString(","))),
+        ).enrich(detail)
+
+        assertEquals(listOf(8, 12, 13, 14, 15, 16, 17, 18), enriched.recommendations.map { it.id })
+        assertEquals("https://aniwave.cx/watch/a-movie-8/ep-1", enriched.recommendations.first().url)
+        assertEquals(null, enriched.recommendations[1].poster)
+        assertTrue(enriched.recommendations.all { it.url.startsWith("https://aniwave.cx/watch/") })
+    }
+
+    @Test fun recommendationMetadataOutagePreservesExistingRecommendations() = runBlocking {
+        val existing = AniWaveCxCard(
+            8, "Existing", "https://aniwave.cx/watch/existing-8/ep-1", null, "TV", 2024, listOf("Existing"),
+        )
+        val detail = AniWaveCxDetail(
+            AniWaveCxCard(7, "Current", "https://aniwave.cx/watch/current-7/ep-1", null, "TV", 2024, listOf("Current")),
+            "Existing plot", null, 2024, emptyList(), null, emptyList(), recommendations = listOf(existing),
+        )
+        val descriptions = AniWaveDescriptions("https://aniwave.cx") { _, _ -> throw IOException("offline") }
+
+        assertEquals(listOf(existing), descriptions.enrich(detail).recommendations)
+        assertEquals(listOf(existing), descriptions.recommendations(detail))
+    }
+
+    @Test fun emptyRecommendationMetadataPreservesExistingRecommendations() = runBlocking {
+        val existing = AniWaveCxCard(
+            8, "Existing", "https://aniwave.cx/watch/existing-8/ep-1", null, "TV", 2024, listOf("Existing"),
+        )
+        val detail = AniWaveCxDetail(
+            AniWaveCxCard(7, "Current", "https://aniwave.cx/watch/current-7/ep-1", null, "TV", 2024, listOf("Current")),
+            "Existing plot", null, 2024, emptyList(), null, emptyList(), recommendations = listOf(existing),
+        )
+        val descriptions = resolver(
+            mapOf(7 to record(7, "Plot", recommendations = "")),
+        )
+
+        assertEquals(listOf(existing), descriptions.enrich(detail).recommendations)
+        assertEquals(listOf(existing), descriptions.recommendations(detail))
+    }
 
     @Test fun completePublisherPlotNeedsNoAdditionalRequest() = runBlocking {
         val descriptions = AniWaveDescriptions("https://aniwave.cx") { _, _ -> error("Unexpected request") }

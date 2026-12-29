@@ -44,6 +44,7 @@ internal class AniWaveRegisteredPlayer private constructor(
         fun failed(problem: AniWaveProblem) = AniWaveCxOptions(failures = listOf(
             AniWaveFailure.at(AniWaveStage.FRAME, frame, problem)
         ))
+        if (kind == AniWaveFrameKind.ANI_PM) return failed(AniWaveProblem.NO_SOURCES)
         val origin = "https://$host"
         return try {
             val body = fetch(frame, referer, false)

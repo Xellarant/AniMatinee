@@ -18,19 +18,47 @@ internal enum class AniWaveShelf(
 ) {
     LATEST("Recently Updated", "/series/", "status=&type=&order=update"),
     POPULAR("Popular", "/series/", "status=&type=&order=popular"),
-    ACTION("Action", "/genres/action/"),
-    COMEDY("Comedy", "/genres/comedy/"),
-    FANTASY("Fantasy", "/genres/fantasy/"),
-    MYSTERY("Mystery", "/genres/mystery/"),
-    ROMANCE("Romance", "/genres/romance/"),
+    ACTION("Action", "/genres/action/", genre = "action"),
+    COMEDY("Comedy", "/genres/comedy/", genre = "comedy"),
+    FANTASY("Fantasy", "/genres/fantasy/", genre = "fantasy"),
+    MYSTERY("Mystery", "/genres/mystery/", genre = "mystery"),
+    ROMANCE("Romance", "/genres/romance/", genre = "romance"),
     ECCHI("Ecchi", "/series/", "status=&type=&order=update", genre = "ecchi"),
     EROTICA("Erotica", "/series/", "status=&type=&order=update", genre = "erotica"),
-    SCI_FI("Sci-Fi", "/genres/sci-fi/"),
+    SCI_FI("Sci-Fi", "/genres/sci-fi/", genre = "sci-fi"),
     MOVIES("Movies", "/series/", "status=&type=movie&order=update"),
     DUBBED("English Dubbed (playback unverified)", "/", "s=Dub");
 
     // Keep the existing archive request usable after an extension update.
     val data: String get() = if (this == LATEST) "catalog" else name
+
+    companion object {
+        private val GENRE_QUERY = Regex("""(?i)^genre\s*:\s*(.+)$""")
+        private val GENRE_PREFIX = Regex("""(?i)^genre\s*:""")
+        private val NON_ALPHANUMERIC = Regex("""[^a-z0-9]+""")
+        private val GENRE_SLUG = Regex("""[a-z0-9]+(?:-[a-z0-9]+)*""")
+
+        fun fromGenreQuery(query: String): AniWaveShelf? {
+            val key = genreSlug(query) ?: return null
+            return entries.firstOrNull { it.genre?.let(::normalizeGenre) == key }
+        }
+
+        fun isGenreQuery(query: String): Boolean = GENRE_PREFIX.containsMatchIn(query.trim())
+
+        /**
+         * Convert a user-facing `genre:...` query into the publisher's path
+         * segment. AniWave has more genres than the shelves exposed on the home
+         * page, so valid slugs are supported even when they are not enum entries.
+         */
+        fun genreSlug(query: String): String? {
+            val value = GENRE_QUERY.matchEntire(query.trim())?.groupValues?.get(1)?.trim()
+                ?.takeIf(String::isNotEmpty) ?: return null
+            return normalizeGenre(value).takeIf { it.length <= 64 && GENRE_SLUG.matches(it) }
+        }
+
+        private fun normalizeGenre(value: String): String =
+            value.lowercase().replace(NON_ALPHANUMERIC, "-").trim('-')
+    }
 
     fun path(page: Int): String {
         if (path == "/series/") {
@@ -86,6 +114,12 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
         return if (shelf == AniWaveShelf.DUBBED) {
             result.copy(cards = result.cards.filter { it.dubbed == true })
         } else result
+    }
+
+    suspend fun genre(page: Int, slug: String): AniWavePage {
+        if (page < 1 || !slug.matches(GENRE_SLUG)) return AniWavePage(emptyList(), false)
+        val path = "/genres/$slug/"
+        return listing(base + genrePath(path, page), URI(base + genrePath(path, page + 1)))
     }
 
     suspend fun search(query: String): List<AniWaveCard> {
@@ -210,6 +244,7 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
     }
 
     private companion object {
+        val GENRE_SLUG = Regex("""[a-z0-9]+(?:-[a-z0-9]+)*""")
         val SERIES_PATH = Regex("""/series/(?!\.{1,2}/?$)[^/]+/?""")
         val WATCH_PATH = Regex("""/(?!\.{1,2}/?$)[^/]+/?""")
         val YEAR = Regex("""\b\d{4}\b""")
@@ -221,5 +256,7 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
         )
         val DUB = Regex("""(?:English\s+)?Dub(?:bed)?""", RegexOption.IGNORE_CASE)
         val SUB = Regex("""(?:English\s+)?Sub(?:bed)?""", RegexOption.IGNORE_CASE)
+
+        fun genrePath(path: String, page: Int): String = if (page == 1) path else "${path}page/$page/"
     }
 }

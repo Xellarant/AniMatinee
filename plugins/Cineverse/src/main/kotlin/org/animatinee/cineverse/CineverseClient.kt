@@ -228,24 +228,35 @@ internal class CineverseClient(
     private fun parseEpisode(node: JsonNode): CineverseEpisode? {
         if (node.text("type") != "episode" || node.text("subscriber_type") != "free") return null
         val id = node.text("item_id")?.takeIf { ID.matches(it) } ?: return null
+        val title = node.text("title") ?: return null
         return CineverseEpisode(
-            id, node.text("title") ?: return null,
+            id, title,
             season = node.path("season").asInt(-1).takeIf { it >= 0 },
             number = node.path("episode").asInt(-1).takeIf { it >= 0 },
             description = node.text("description") ?: node.text("small_description"),
-            posterUrl = image(node.text("thumbnail")), durationMinutes = minutes(node),
+            posterUrl = image(node.text("thumbnail")),
+            durationMinutes = minutes(node),
+            watchUrl = CineverseWebView.episodeUrl(brand, id, title),
         )
     }
 
     private fun reference(value: String, route: String): TitleRef? {
         val uri = secureUri(value) ?: return null
         if (uri.host !in setOf(host, host.removePrefix("www.")) || uri.rawQuery != null) return null
-        val parts = uri.rawPath.orEmpty().split('/')
-        val decoded = uri.path.orEmpty().split('/')
+        val rawPath = normalizedPath(uri.rawPath) ?: return null
+        val decodedPath = normalizedPath(uri.path) ?: return null
+        val parts = rawPath.split('/')
+        val decoded = decodedPath.split('/')
         if (parts.size != 4 || decoded.size != 4 || parts[1] != route || !ID.matches(parts[2])) return null
         val slug = decoded[3]
         if (slug.isBlank() || slug in setOf(".", "..") || '\\' in slug || slug.any { it.isISOControl() }) return null
         return TitleRef(parts[2], "${brand.baseUrl}/details/${parts[2]}/${parts[3]}", searchKey(slug))
+    }
+
+    private fun normalizedPath(path: String?): String? {
+        val value = path ?: return null
+        if (!value.startsWith("/") || value.endsWith("//")) return null
+        return value.removeSuffix("/")
     }
 
     private fun image(value: String?): String? {

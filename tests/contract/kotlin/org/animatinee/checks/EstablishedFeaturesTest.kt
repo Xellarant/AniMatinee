@@ -16,8 +16,8 @@ class EstablishedFeaturesTest {
         "AniWave" to mapOf("AniWave" to Required(anime, mapOf(
             "DUBBED" to "English Dubbed",
             "CX_CLASSICS" to "Anime Classics",
-            "CX_TRENDING" to "Trending on AniWave.cx",
-            "CX_UPDATED_SUB" to "Recently Subbed on AniWave.cx",
+            "CX_TRENDING" to "Trending",
+            "CX_UPDATED_SUB" to "Recently Subbed",
             "ECCHI" to "Ecchi",
             "EROTICA" to "Erotica",
         ))),

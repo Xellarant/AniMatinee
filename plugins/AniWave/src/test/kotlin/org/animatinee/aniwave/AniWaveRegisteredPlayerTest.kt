@@ -131,6 +131,37 @@ class AniWaveRegisteredPlayerTest {
         assertEquals("English", result.subtitles.single().language)
     }
 
+    @Test fun aniPmUsesAnInstalledExactExtractorAndHasNoGuessedDirectApi() = runBlocking {
+        val aniPmFrame = "https://ani.pm/embed/ani/186789/2/sub?autoplay=1"
+        val player = requireNotNull(AniWaveRegisteredPlayer.match(aniPmFrame, origin, 186789, 2, "sub"))
+        assertEquals(AniWaveFrameKind.ANI_PM, frameKind("ani.pm"))
+        val api = object : ExtractorApi() {
+            override val mainUrl = "https://ani.pm"
+            override val name = "AniPM"
+            override val requiresReferer = true
+            override suspend fun getUrl(
+                url: String,
+                referer: String?,
+                subtitleCallback: (SubtitleFile) -> Unit,
+                callback: (ExtractorLink) -> Unit,
+            ) {
+                assertEquals(aniPmFrame, url)
+                assertEquals(origin.toString(), referer)
+                callback(newExtractorLink(name, name, "https://media.test/anipm.m3u8", ExtractorLinkType.M3U8))
+            }
+        }
+
+        val extracted = requireNotNull(player.resolve(listOf(api)))
+        assertEquals("https://media.test/anipm.m3u8", extracted.streams.single().url)
+        var directCalls = 0
+        val direct = requireNotNull(player.directSources { _, _, _ ->
+            directCalls++
+            error("ani.pm must not use an undocumented direct response")
+        })
+        assertEquals(0, directCalls)
+        assertEquals(AniWaveProblem.NO_SOURCES, direct.failures.single().problem)
+    }
+
     @Test fun absentFailedAndInsecureExtractorsSupplyNoLinks() = runBlocking {
         val player = requireNotNull(match(frame))
         assertNull(player.resolve(emptyList()))

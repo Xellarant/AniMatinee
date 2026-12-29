@@ -4,6 +4,7 @@ package org.animatinee.aniwave
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.lagradost.cloudstream3.Actor
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -22,7 +23,7 @@ internal class AniWaveDescriptions(
 ) {
     private data class Metadata(
         val title: String?, val format: String?, val plot: String?, val prequel: Int?,
-        val score: Int?, val cast: List<AniWaveCredit>,
+        val score: Int?, val cast: List<AniWaveCredit>, val recommendations: List<AniWaveCxCard>,
     )
     private data class Cached(val time: Long, val metadata: Metadata)
     private val cache = LinkedHashMap<Int, Cached>(16, 0.75f, true)
@@ -46,8 +47,14 @@ internal class AniWaveDescriptions(
             plot = plot,
             rating = detail.rating ?: current?.score?.div(10.0),
             cast = current?.cast.orEmpty(),
+            recommendations = current?.recommendations?.takeIf { it.isNotEmpty() } ?: detail.recommendations,
         )
     }
+
+    suspend fun recommendations(detail: AniWaveCxDetail): List<AniWaveCxCard> =
+        withTimeoutOrNull(5_000) {
+            metadata(detail.card.id)?.recommendations?.takeIf { it.isNotEmpty() }
+        } ?: detail.recommendations
 
     suspend fun resolve(id: Int, original: String?): String? {
         val supplied = meaningful(original)
@@ -102,6 +109,12 @@ internal class AniWaveDescriptions(
             }.mapNotNull { edge ->
                 edge.path("node").path("id").takeIf { it.isIntegralNumber && it.canConvertToInt() }?.intValue()?.takeIf { it > 0 }
             }.distinct()
+            val recommendations = node.path("recommendations").path("nodes")
+                .takeIf { it.isArray }
+                ?.mapNotNull { recommendation(it, id) }
+                ?.distinctBy { it.id }
+                ?.take(MAX_RECOMMENDATIONS)
+                .orEmpty()
             Metadata(node.path("title").plain("english") ?: node.path("title").plain("romaji"),
                 node.plain("format"), node.plain("description"), parents.singleOrNull(),
                 node.path("averageScore").takeIf { it.isInt && it.intValue() in 1..100 }?.intValue(),
@@ -110,7 +123,7 @@ internal class AniWaveDescriptions(
                     val japanese = edge.path("japanese").firstNotNullOfOrNull { it.actor() }
                     val english = edge.path("english").firstNotNullOfOrNull { it.actor() }
                     AniWaveCredit(character, japanese, english)
-                }.distinctBy { it.character.name })
+                }.distinctBy { it.character.name }, recommendations)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -145,6 +158,39 @@ internal class AniWaveDescriptions(
         Jsoup.parseBodyFragment(it).text().trim().ifEmpty { null }
     }
 
+    private fun recommendation(row: JsonNode, currentId: Int): AniWaveCxCard? {
+        val media = row.path("mediaRecommendation")
+        val id = media.positiveInt("id") ?: return null
+        if (id == currentId || media.text("type") != "ANIME") return null
+        val format = media.text("format")?.uppercase(Locale.ROOT) ?: return null
+        if (format !in RECOMMENDATION_FORMATS) return null
+        val titleNode = media.path("title")
+        val titles = listOfNotNull(
+            titleNode.plain("english"), titleNode.plain("romaji"), titleNode.plain("native"),
+        ).distinct()
+        val title = titles.firstOrNull() ?: return null
+        val poster = listOf("extraLarge", "large", "medium").firstNotNullOfOrNull {
+            media.path("coverImage").secureImage(it)
+        }
+        val year = media.path("startDate").positiveInt("year")
+        val slug = SLUG_BREAK.replace(title.lowercase(Locale.ROOT), "-").trim('-')
+        val segment = if (slug.isEmpty()) id.toString() else "$slug-$id"
+        return AniWaveCxCard(
+            id, title, "$origin/watch/$segment/ep-1", poster, format, year, titles,
+        )
+    }
+
+    private fun JsonNode.secureImage(field: String): String? =
+        text(field)?.let { it.toHttpUrlOrNull() }?.takeIf {
+            it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.fragment == null
+        }?.toString()
+
+    private fun JsonNode.text(field: String): String? =
+        get(field)?.takeIf { it.isTextual }?.textValue()?.trim()?.ifEmpty { null }
+
+    private fun JsonNode.positiveInt(field: String): Int? =
+        get(field)?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.intValue()?.takeIf { it > 0 }
+
     private fun meaningful(value: String?): String? = value?.trim()?.takeIf {
         it.isNotEmpty() && it.trimEnd('.', '!').lowercase() !in PLACEHOLDERS
     }
@@ -153,8 +199,11 @@ internal class AniWaveDescriptions(
 
     private companion object {
         val SERIES_FORMATS = setOf("TV", "TV_SHORT")
+        val RECOMMENDATION_FORMATS = setOf("TV", "TV_SHORT", "MOVIE", "OVA", "ONA", "SPECIAL")
+        const val MAX_RECOMMENDATIONS = 8
         val PLACEHOLDERS = setOf("no plot found", "no synopsis available", "no description available", "n/a", "tba", "unknown")
         val SEASON_NOTE = Regex("""(?i)^(?:(?:the\s+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))\s+(?:season|part)\s+of\b|(?:sequel|continuation)\s+to\b)""")
+        val SLUG_BREAK = Regex("[^a-z0-9]+")
         val QUERY = """
             query (${'$'}id: Int!) {
               Media(id: ${'$'}id, type: ANIME) {
@@ -169,6 +218,16 @@ internal class AniWaveDescriptions(
                   }
                 }
                 relations { edges { relationType node { id type format } } }
+                recommendations(perPage: 8, sort: RATING_DESC) {
+                  nodes {
+                    mediaRecommendation {
+                      id type format
+                      title { english romaji native }
+                      coverImage { extraLarge large medium }
+                      startDate { year }
+                    }
+                  }
+                }
               }
             }
         """.trimIndent()

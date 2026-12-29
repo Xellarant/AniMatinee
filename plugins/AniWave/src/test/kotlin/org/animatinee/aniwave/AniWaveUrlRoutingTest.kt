@@ -225,7 +225,13 @@ class AniWaveUrlRoutingTest {
 
     @Test fun numbersAndNamesRemainTextSearchTerms() = runBlocking<Unit> {
         val provider = AniWaveProvider(
-            get = { throw AssertionError("Unexpected GET") },
+            get = { url ->
+                if (url.startsWith("https://aniwaves.stream/search?keyword=")) {
+                    """<div id="list-items"></div>"""
+                } else {
+                    throw AssertionError("Unexpected GET: $url")
+                }
+            },
             postJson = { _, _ -> """{"data":{"Page":{"media":[${cxCard()}]}}}""" },
         )
         for (term in listOf("86", "Al Capone", "Initial D")) {

@@ -65,6 +65,15 @@ class CineverseClientTest {
     }
 
     @Test
+    fun oneTrailingSlashIsAcceptedButDoubleTrailingSlashIsNot() = runBlocking {
+        assertEquals(
+            "Astro Boy (1963)",
+            CineverseClient(retro) { astroPage }.lookup(retro.baseUrl + "$astro/")?.title?.name,
+        )
+        assertNull(CineverseClient(retro) { astroPage }.lookup(retro.baseUrl + "$astro//"))
+    }
+
+    @Test
     fun midnightMovieKeepsPortraitWideArtRatingAndRuntime() = runBlocking {
         val detail = requireNotNull(CineverseClient(midnight) { santaPage }.lookup(midnight.baseUrl + santa))
         assertFalse(detail.title.series)
