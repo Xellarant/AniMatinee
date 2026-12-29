@@ -274,7 +274,7 @@ internal class AniWaveProvider(
         streamWatch(canonical)?.let { watch ->
             val native = available { streamCatalog.fullDetail(watch) }
             if (native?.episodes?.any { it.servers.isNotEmpty() } == true) {
-                return streamDetail(native, canonical)
+                return streamDetail(native, canonical, watch.edition)
             }
             val matched = streamMatch(watch)
             return cxDetail(matched, canonical, CxEdition.entries.single { it.key == watch.edition })
@@ -389,14 +389,24 @@ internal class AniWaveProvider(
         return response
     }
 
-    private suspend fun streamDetail(original: AniWaveStreamDetail, url: String): LoadResponse {
+    private suspend fun streamDetail(original: AniWaveStreamDetail, url: String, edition: String): LoadResponse {
         val item = original.card
+        val status = when (edition) {
+            "dub" -> DubStatus.Dubbed
+            "sub" -> DubStatus.Subbed
+            else -> DubStatus.None
+        }
         val response = if (item.kind == AniWaveKind.MOVIE && original.episodes.size <= 1) {
-            newMovieLoadResponse(item.title, url, streamType(item.kind), dataUrl = original.episodes.singleOrNull()?.url.orEmpty())
+            newMovieLoadResponse(
+                item.title,
+                url,
+                streamType(item.kind),
+                dataUrl = original.episodes.singleOrNull()?.let { streamEpisodeBookmark(it.url, edition) }.orEmpty(),
+            )
         } else {
             newAnimeLoadResponse(item.title, url, streamType(item.kind)) {
-                addEpisodes(DubStatus.None, original.episodes.map { ep ->
-                    newEpisode(ep.url, initializer = {
+                addEpisodes(status, original.episodes.map { ep ->
+                    newEpisode(streamEpisodeBookmark(ep.url, edition), initializer = {
                         episode = ep.number
                         name = ep.title
                         posterUrl = item.poster
@@ -412,19 +422,20 @@ internal class AniWaveProvider(
         return response
     }
 
-    private suspend fun streamRecommendations(original: AniWaveStreamDetail): List<SearchResponse>? {
-        return withTimeoutOrNull(8_000) {
-            val year = original.year ?: return@withTimeoutOrNull null
-            val format = when (original.card.kind) {
-                AniWaveKind.ANIME -> "TV"
-                AniWaveKind.MOVIE -> "MOVIE"
-                AniWaveKind.OVA -> "OVA"
+    private suspend fun streamRecommendations(original: AniWaveStreamDetail): List<SearchResponse>? =
+        available {
+            withTimeoutOrNull(8_000) {
+                val year = original.year ?: return@withTimeoutOrNull null
+                val format = when (original.card.kind) {
+                    AniWaveKind.ANIME -> "TV"
+                    AniWaveKind.MOVIE -> "MOVIE"
+                    AniWaveKind.OVA -> "OVA"
+                }
+                val matched = available { match.catalogTitle(original.card.title, year, format) }
+                    ?: return@withTimeoutOrNull null
+                recommendationCards(matched)
             }
-            val matched = available { match.catalogTitle(original.card.title, year, format) }
-                ?: return@withTimeoutOrNull null
-            recommendationCards(matched)
         }
-    }
 
     private suspend fun recommendationCards(detail: AniWaveCxDetail): List<SearchResponse>? =
         available { cx.recommendations(detail) }?.map { cxCard(it, false) }?.ifEmpty { null }
@@ -447,9 +458,11 @@ internal class AniWaveProvider(
                 failures += options.failures
                 if (emitStreamOptions(options, subtitleCallback, callback)) return true
             }
-            val matched = streamMatch(watch)
-            val edition = CxEdition.entries.single { it.key == watch.edition }
-            if (loadCxLinks(CxWatch(matched.card.id, number, matched.card.title, edition), subtitleCallback, callback, failures)) return true
+            val matched = available { streamMatch(watch) }
+            if (matched != null) {
+                val edition = CxEdition.entries.single { it.key == watch.edition }
+                if (loadCxLinks(CxWatch(matched.card.id, number, matched.card.title, edition), subtitleCallback, callback, failures)) return true
+            }
             throw ErrorLoadingException(aniWaveFailureMessage(failures, "No supported player is available for this AniWave episode."))
         }
         cxWatch(canonical)?.let { watch ->

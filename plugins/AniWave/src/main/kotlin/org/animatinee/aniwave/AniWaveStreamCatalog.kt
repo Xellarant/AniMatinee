@@ -4,6 +4,7 @@ package org.animatinee.aniwave
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URLEncoder
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
@@ -57,6 +58,13 @@ internal data class AniWaveStreamDetail(
     val episodes: List<AniWaveStreamEpisode>,
 )
 
+internal fun streamEpisodeBookmark(url: String, edition: String): String =
+    url.toHttpUrlOrNull()?.newBuilder()
+        ?.fragment(edition.takeUnless { it == "all" })
+        ?.build()
+        ?.toString()
+        ?: url
+
 /** Reads the public title metadata only. Embedded players and scripts are not requested. */
 internal class AniWaveStreamCatalog(private val get: suspend (String) -> String) {
     suspend fun home(page: Int): Pair<List<AniWaveStreamCard>, Boolean> =
@@ -86,9 +94,13 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
     }
 
     suspend fun fullDetail(watch: AniWaveStreamWatch): AniWaveStreamDetail? {
-        val doc = Jsoup.parse(get(watch.url), watch.url)
+        val pageUrl = episodePageUrl(watch)
+        val doc = Jsoup.parse(get(pageUrl), pageUrl)
         val root = doc.select("#watch-page").singleOrNull() ?: return null
         if (root.attr("data-id").toIntOrNull() != watch.id || root.attr("data-slug") != watch.slug) return null
+        root.attr("data-ep").toIntOrNull()?.let { pageNumber ->
+            if (watch.number != null && pageNumber != watch.number) return null
+        }
         val title = root.selectFirst("#w-info h1.title, #w-info .d-title")?.text()?.trim()
             ?.takeIf { it.isNotBlank() } ?: return null
         val fields = root.select("#w-info .bmeta .meta > div").mapNotNull { field ->
@@ -101,10 +113,20 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
             val episodeUrl = absolute(row, watch.url) ?: return@mapNotNull null
             val servers = if (watch.number == null || number == watch.number) {
                 root.select("#w-servers li[data-url], #w-servers [data-url]").mapNotNull { server ->
-                    val frame = safeUrl(server.attr("data-url"), watch.url) ?: return@mapNotNull null
+                    val frame = safeUrl(server.attr("data-url"), pageUrl) ?: return@mapNotNull null
                     val type = server.attr("data-type").lowercase().takeIf { it == "sub" || it == "dub" }
-                    AniWaveStreamServer(frame, server.text().trim().takeIf { it.isNotBlank() }, type == "dub")
-                }
+                    AniWaveStreamServer(
+                        frame,
+                        server.text().trim().takeIf { it.isNotBlank() },
+                        when (type) {
+                            "dub" -> true
+                            "sub" -> false
+                            else -> null
+                        },
+                    )
+                }.filter { server ->
+                    watch.edition == "all" || server.dubbed == (watch.edition == "dub")
+                }.distinctBy { it.url }
             } else emptyList()
             AniWaveStreamEpisode(episodeUrl, number, row.text().trim().takeIf { it.isNotBlank() }, servers)
         }.distinctBy { it.url }.sortedBy { it.number }
@@ -126,9 +148,13 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
     }
 
     suspend fun detail(watch: AniWaveStreamWatch): AniWaveStreamTitle? {
-        val page = Jsoup.parse(get(watch.url), watch.url)
+        val pageUrl = episodePageUrl(watch)
+        val page = Jsoup.parse(get(pageUrl), pageUrl)
         val root = page.select("#watch-page").singleOrNull() ?: return null
         if (root.attr("data-id").toIntOrNull() != watch.id || root.attr("data-slug") != watch.slug) return null
+        root.attr("data-ep").toIntOrNull()?.let { pageNumber ->
+            if (watch.number != null && pageNumber != watch.number) return null
+        }
         val info = root.select("#w-info .binfo .info").singleOrNull() ?: return null
         val title = info.select("h1.title").singleOrNull()?.text()?.takeIf { it.isNotBlank() } ?: return null
         val fields = info.select(".bmeta > .meta > div").mapNotNull { field ->
@@ -163,6 +189,9 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
 
     private companion object {
         val YEAR = Regex("""\b(?:19|20)\d{2}\b""")
+
+        fun episodePageUrl(watch: AniWaveStreamWatch): String =
+            watch.number?.let { "${watch.url}/ep-$it" } ?: watch.url
 
         fun streamKind(value: String?): AniWaveKind? = when (value?.trim()?.lowercase()) {
             "tv" -> AniWaveKind.ANIME

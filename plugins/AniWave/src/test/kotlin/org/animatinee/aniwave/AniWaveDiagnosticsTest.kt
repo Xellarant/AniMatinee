@@ -159,6 +159,33 @@ class AniWaveDiagnosticsTest {
         assertEquals(upstream.message, failure.message)
     }
 
+    @Test fun nativePlaybackFailureSurvivesAnUnavailableCrossCatalogFallback() = runBlocking {
+        val html = """<div id="watch-page" data-id="1" data-slug="example-1" data-ep="1">
+            <div id="w-info"><div class="binfo"><div class="info"><h1 class="title">Example</h1>
+            <div class="bmeta"><div class="meta"><div>Type: <span>TV</span></div>
+            <div>Premiered: <span>2024</span></div></div></div></div></div></div>
+            <div id="w-episodes"><div class="episodes">
+                <a href="/watch/example-1/ep-1" data-num="1">1</a>
+            </div></div>
+            <div id="w-servers">
+                <li data-url="https://unsupported.invalid/e/fixture" data-type="sub">Fixture</li>
+            </div>
+        </div>"""
+        val upstream = AniWaveRequestException(
+            AniWaveFailure.at(AniWaveStage.CATALOG, "https://aniwave.bz/api/anilist", AniWaveProblem.TLS),
+        )
+        val provider = AniWaveProvider(
+            get = { html },
+            postJson = { _, _ -> throw upstream },
+        )
+        val failure = assertThrows(ErrorLoadingException::class.java) {
+            runBlocking { provider.loadLinks("https://aniwaves.stream/watch/example-1/ep-1#sub", false, {}, {}) }
+        }
+
+        assertTrue(failure.message.orEmpty().contains("unsupported.invalid"))
+        assertFalse(failure.message.orEmpty().contains("aniwave.bz"))
+    }
+
     @Test fun searchFailuresPreserveBothMetadataEndpointsWithoutResponseSecrets() {
         val proxy = AniWaveFailure.at(AniWaveStage.CATALOG, "https://aniwave.cx/api/anilist?token=secret",
             AniWaveProblem.HTTP, 429)
