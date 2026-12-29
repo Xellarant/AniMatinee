@@ -14,6 +14,7 @@ BASELINE = {
         "fullClearingHasItsTitleDescription", "ecchiShelfReturnsTitles",
         "eroticaShelfReturnsTitles", "genreFiltersReturnDifferentLists",
         "homeWidgetsReturnTitledItems", "aniListIdSearchFindsDeathNote",
+        "ghostEpisodeOneDubListingHonorsLiveAudioFlag", "dubShelfExcludesExplicitZeroDubCounts",
     },
     "AniWaveLivePlaybackTest": {
         "bookmarkReachesMediaAndCaptions[stream title / One Piece 1 sub]",
@@ -87,6 +88,22 @@ class VerifyAniWaveLiveTest(unittest.TestCase):
         self.change(remove_widget)
         with self.assertRaisesRegex(ValueError, "Missing or duplicated required cases"):
             verify(self.directory)
+
+    def test_incomplete_dub_availability_coverage_is_rejected(self):
+        # Older 14- and 15-case runs can have internally consistent green counters.
+        episode = "ghostEpisodeOneDubListingHonorsLiveAudioFlag"
+        shelf = "dubShelfExcludesExplicitZeroDubCounts"
+        original = self.path().read_bytes()
+        for missing in ({episode}, {shelf}, {episode, shelf}):
+            with self.subTest(missing=sorted(missing)):
+                root = ET.fromstring(original)
+                for case in root.findall("testcase"):
+                    if case.get("name") in missing:
+                        root.remove(case)
+                root.set("tests", str(len(root.findall("testcase"))))
+                ET.ElementTree(root).write(self.path())
+                with self.assertRaisesRegex(ValueError, "Missing or duplicated required cases"):
+                    verify(self.directory)
 
     def test_failure_error_and_skip_elements_cannot_hide_behind_zero_counters(self):
         for kind in ("failure", "error", "skipped"):

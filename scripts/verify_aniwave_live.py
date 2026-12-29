@@ -14,6 +14,7 @@ REQUIRED = {
         "aristocratSeasonThreeHasItsTitleDescription", "eroticaShelfReturnsTitles",
         "fullClearingHasItsTitleDescription", "genreFiltersReturnDifferentLists",
         "homeWidgetsReturnTitledItems", "aniListIdSearchFindsDeathNote",
+        "ghostEpisodeOneDubListingHonorsLiveAudioFlag", "dubShelfExcludesExplicitZeroDubCounts",
     },
     "AniWaveLivePlaybackTest": {
         "bookmarkReachesMediaAndCaptions[stream title / One Piece 1 sub]",
