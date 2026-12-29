@@ -179,7 +179,7 @@ class AniWaveDiagnosticsTest {
             postJson = { _, _ -> throw upstream },
         )
         val failure = assertThrows(ErrorLoadingException::class.java) {
-            runBlocking { provider.loadLinks("https://aniwaves.stream/watch/example-1/ep-1#sub", false, {}, {}) }
+            runBlocking { provider.loadLinks("https://aniwaves.stream/watch/example-1/ep-1", false, {}, {}) }
         }
 
         assertTrue(failure.message.orEmpty().contains("unsupported.invalid"))

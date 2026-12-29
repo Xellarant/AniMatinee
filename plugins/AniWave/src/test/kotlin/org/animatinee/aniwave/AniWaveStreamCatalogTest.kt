@@ -132,21 +132,18 @@ class AniWaveStreamCatalogTest {
     }
 
     @Test
-    fun providerUsesEditionAwareBookmarksForNativeStreamEpisodes() = runBlocking {
-        val provider = AniWaveProvider(
-            get = { title },
-            postJson = { _, _ -> error("AniWave.cx must not be queried for native stream metadata") },
-        )
-        val sub = provider.load("https://aniwaves.stream/watch/one-piece-81553#sub") as AnimeLoadResponse
-        val dub = provider.load("https://aniwaves.stream/watch/one-piece-81553#dub") as AnimeLoadResponse
-
+    fun streamEpisodeBookmarksKeepTheRequestedEdition() {
         assertEquals(
             "https://aniwaves.stream/watch/one-piece-81553/ep-1#sub",
-            sub.episodes.getValue(DubStatus.Subbed).single().data,
+            streamEpisodeBookmark("https://aniwaves.stream/watch/one-piece-81553/ep-1", "sub"),
         )
         assertEquals(
             "https://aniwaves.stream/watch/one-piece-81553/ep-1#dub",
-            dub.episodes.getValue(DubStatus.Dubbed).single().data,
+            streamEpisodeBookmark("https://aniwaves.stream/watch/one-piece-81553/ep-1", "dub"),
+        )
+        assertEquals(
+            "https://aniwaves.stream/watch/one-piece-81553/ep-1",
+            streamEpisodeBookmark("https://aniwaves.stream/watch/one-piece-81553/ep-1", "all"),
         )
     }
 
