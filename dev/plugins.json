@@ -4,9 +4,9 @@
     "authors": [
       "AniMatinee"
     ],
-    "description": "Anime from aniwave.cx and aniwave.bz, including English dubs and captions on supported episodes",
-    "fileHash": "sha256-6e45e3a2b516d92746193f4d7cc700b78c318522a3954f3b92d68c3f8a7a2fed",
-    "fileSize": 214552,
+    "description": "Anime from AniWave.cx and AniWaves.stream, including genre:<name> search, English dubs, and captions on supported episodes",
+    "fileHash": "sha256-b3ffd3356dc35c7cb79eb7ffbcc1173eaab4723e36f5ae737def7b078bb31eea",
+    "fileSize": 240375,
     "internalName": "AniWave",
     "language": "en",
     "name": "AniWave",
@@ -17,8 +17,8 @@
       "AnimeMovie",
       "OVA"
     ],
-    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/AniWave/253/AniWave.cs3",
-    "version": 253
+    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/AniWave/261/AniWave.cs3",
+    "version": 261
   },
   {
     "apiVersion": 1,
@@ -26,8 +26,8 @@
       "AniMatinee"
     ],
     "description": "Browse RetroCrush and Midnight Pulp titles. Playback is available through the publishers’ websites.",
-    "fileHash": "sha256-f086b064faec6d52c78f66d6c77abf874b8e758d5794f34af245d0812d21eaff",
-    "fileSize": 41991,
+    "fileHash": "sha256-7a12938ab2b8d13488e4986afc445b3252feddc6666d63354c11f6c5e03fe041",
+    "fileSize": 44323,
     "internalName": "Cineverse",
     "language": "en",
     "name": "Cineverse",
@@ -39,8 +39,8 @@
       "Movie",
       "TvSeries"
     ],
-    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/Cineverse/147/Cineverse.cs3",
-    "version": 147
+    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/Cineverse/261/Cineverse.cs3",
+    "version": 261
   },
   {
     "apiVersion": 1,

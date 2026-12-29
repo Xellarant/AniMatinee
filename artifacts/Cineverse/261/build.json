@@ -1,0 +1,27 @@
+{
+  "fingerprint": "16bb0a67a1305c1fb1f839e5909a295617278c46d44440d130fb8bd316348145",
+  "plugin": {
+    "apiVersion": 1,
+    "authors": [
+      "AniMatinee"
+    ],
+    "description": "Browse RetroCrush and Midnight Pulp titles. Playback is available through the publishers’ websites.",
+    "fileHash": "sha256-7a12938ab2b8d13488e4986afc445b3252feddc6666d63354c11f6c5e03fe041",
+    "fileSize": 44323,
+    "internalName": "Cineverse",
+    "language": "en",
+    "name": "Cineverse",
+    "repositoryUrl": "https://github.com/Xellarant/AniMatinee",
+    "status": 3,
+    "tvTypes": [
+      "Anime",
+      "AnimeMovie",
+      "Movie",
+      "TvSeries"
+    ],
+    "url": "https://raw.githubusercontent.com/Xellarant/AniMatinee/builds/artifacts/Cineverse/261/Cineverse.cs3",
+    "version": 261
+  },
+  "repository": "Xellarant/AniMatinee",
+  "source": "f026f1588e018347188b26677e7fb149201bc066"
+}
