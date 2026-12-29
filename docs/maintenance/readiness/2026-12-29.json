@@ -1,0 +1,41 @@
+{
+  "AniWave": {
+    "version": 274,
+    "fileHash": "sha256-9b3e0a564163e0747b8efdd4edd0dcc5e66bc83baa5860c60097c29f717a5854",
+    "tests": "unknown",
+    "home": "unknown",
+    "search": "unknown",
+    "metadata": "unknown",
+    "playback": "unknown",
+    "known_issues": "unknown",
+    "regressions": "unknown",
+    "google_tv": "unknown",
+    "evidence": "Dev 274 from b97f480ff8a898910903be630069e91fac94cf4a. Size, SHA-256, release asset metadata and build inputs matched master 42c551a. Branch CI 52536910246 passed ordinary tests and packaging. Scheduled executor unavailable. No cloud live checks, fresh signature verification or owner device results. New build since v253. No fresh dispatch for 10 catalog, five playback and one network case. Recheck the Ghost episode-one audio flag, zero-count dub shelf, available sub/dub editions, bookmarks and captions. Confirm navigation, playback, seeking and resume on Google TV."
+  },
+  "Cineverse": {
+    "version": 261,
+    "fileHash": "sha256-7a12938ab2b8d13488e4986afc445b3252feddc6666d63354c11f6c5e03fe041",
+    "tests": "unknown",
+    "home": "unknown",
+    "search": "unknown",
+    "metadata": "unknown",
+    "playback": "unknown",
+    "known_issues": "unknown",
+    "regressions": "unknown",
+    "google_tv": "unknown",
+    "evidence": "Dev 261 from f026f1588e018347188b26677e7fb149201bc066. Size, SHA-256, release asset metadata and build inputs matched master 42c551a. Branch CI 52536910246 passed ordinary tests and packaging. Scheduled executor unavailable. No cloud live checks, fresh signature verification or owner device results. New build since v147. Recheck RetroCrush and Midnight Pulp home, preview artwork and website guidance. Native playback remains unavailable. Verify both brands and WebView guidance on Google TV."
+  },
+  "PlutoTV": {
+    "version": 139,
+    "fileHash": "sha256-c3df0c546bb3d0960cb5a223448e07f8fa62a9e1f249cbcd61803f3c449152bf",
+    "tests": "unknown",
+    "home": "unknown",
+    "search": "unknown",
+    "metadata": "unknown",
+    "playback": "unknown",
+    "known_issues": "unknown",
+    "regressions": "unknown",
+    "google_tv": "unknown",
+    "evidence": "Dev 139 from e6084168dbc60c2fdbbf771896b176d5d9cd8ad3. Size, SHA-256, release asset metadata and build inputs matched master 42c551a. Branch CI 52536910246 passed ordinary tests and packaging. Scheduled executor unavailable. No cloud live checks, fresh signature verification or owner device results. Unchanged v139 retains three verified dates. Recheck regional home, Yu-Gi-Oh! search and episode metadata, and the US guest playlists. Confirm saved episodes, playback, seeking, resume and available captions on Google TV."
+  }
+}
