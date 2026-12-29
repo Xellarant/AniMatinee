@@ -77,12 +77,18 @@ class AniWaveDubGapTest {
                 "https://aniwave.cx/api-proxy/info/${season.id}?source=anilist" -> metadata
                 season.episode(8, true) -> """<div id="pembed"><iframe src="$blogger"></iframe></div>"""
                 blogger -> bloggerPage()
+                url.takeIf { it.startsWith("https://aniwaves.stream/search?keyword=") } -> "<div id=\"list-items\"></div>"
                 else -> throw AssertionError("Unexpected fixture request: $url")
             }
         },
-        postJson = { url, _ ->
+        postJson = { url, body ->
             reads?.add(url)
-            """{"data":{"Page":{"media":[{${season.identity()}}]}}}"""
+            if (body.contains(""""search"""")) {
+                """{"data":{"Page":{"media":[{${season.identity()}}]}}}"""
+            } else {
+                """{"data":{"Media":{"id":${season.id},"format":"TV","title":{"english":"${season.title}"},
+                    "description":"Fixture synopsis","relations":{"edges":[]},"recommendations":{"nodes":[]}}}}"""
+            }
         },
         hasCxDub = hasDub,
         resolveCx = play,
@@ -103,7 +109,14 @@ class AniWaveDubGapTest {
             )
         })
         val show = provider.load(solo.series(true)) as AnimeLoadResponse
-        assertEquals(listOf(solo.series(true), "https://aniwave.cx/api-proxy/info/176496?source=anilist"), reads)
+        assertEquals(
+            listOf(
+                solo.series(true),
+                "https://aniwave.cx/api-proxy/info/176496?source=anilist",
+                "https://aniwave.cx/api/anilist",
+            ),
+            reads,
+        )
         assertEquals(legacyPoster, show.posterUrl)
         assertEquals(setOf(DubStatus.Dubbed), show.episodes.keys)
         val episodes = show.episodes.getValue(DubStatus.Dubbed)

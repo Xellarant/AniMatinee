@@ -353,10 +353,12 @@ def builds_checkout(root):
         path = Path(tmp) / "builds"
         revision = fetch_builds(root)
         if revision is None:
-            git(root, "worktree", "add", "--detach", "--no-checkout", str(path), "HEAD")
+            git(root, "-c", "core.autocrlf=false", "worktree", "add", "--detach", "--no-checkout", str(path), "HEAD")
             git(path, "switch", "--orphan", "bootstrap-" + uuid.uuid4().hex)
         else:
-            git(root, "worktree", "add", "--detach", str(path), revision)
+            # Signed checksums and build metadata are byte-sensitive. Do not let
+            # the user's Windows autocrlf setting rewrite them on checkout.
+            git(root, "-c", "core.autocrlf=false", "worktree", "add", "--detach", str(path), revision)
         try:
             yield path
         finally:

@@ -40,6 +40,9 @@ internal class AniWaveFramePlayback(
                 AniWaveFrameKind.STRM_CX -> strmCx(value, url, mediaId, episode, audio, server)
                 AniWaveFrameKind.MEGA_PLAY -> megaPlay(value, url, audio, server)
                 AniWaveFrameKind.VID_CLOUD -> vidCloud(value, url, server)
+                // ani.pm is intentionally extractor-only until its published response format
+                // can be established from a trustworthy fixture.
+                AniWaveFrameKind.ANI_PM -> invalid()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -79,4 +79,38 @@ class AniWaveStreamCatalogTest {
         assertEquals("https://aniwaves.stream/watch/one-piece-81553/ep-1", episode.data)
         assertEquals(1, episode.episode)
     }
+
+    @Test
+    fun nativeStreamAddsRecommendationsOnlyAfterAnExactCxTitleMatch() = runBlocking {
+        val cxInfo = """{"status":"success","data":{
+            "id":21,"title":{"english":"One Piece"},"format":"TV","year":1999,
+            "episodes":[{"episodeNumber":1,"title":"Episode 1"}]}}"""
+        val recommendations = """{"data":{"Media":{
+            "id":21,"format":"TV","title":{"english":"One Piece"},"description":"Plot",
+            "characters":{"edges":[]},"relations":{"edges":[]},"recommendations":{"nodes":[{
+                "mediaRecommendation":{"id":8,"type":"ANIME","format":"TV",
+                    "title":{"english":"Related Show"},
+                    "coverImage":{"large":"https://img.test/related.jpg"},
+                    "startDate":{"year":2024}}}]}}}}"""
+        val provider = AniWaveProvider(
+            get = { url ->
+                when {
+                    url == "https://aniwaves.stream/watch/one-piece-81553" -> title
+                    url == "https://aniwave.cx/api-proxy/info/21?source=anilist" -> cxInfo
+                    else -> error("Unexpected fixture request: $url")
+                }
+            },
+            postJson = { url, body ->
+                assertEquals("https://aniwave.cx/api/anilist", url)
+                assertTrue(body.contains("recommendations(perPage: 8"))
+                recommendations
+            },
+        )
+        val loaded = provider.load("https://aniwaves.stream/watch/one-piece-81553")
+        assertEquals(listOf("Related Show"), loaded.recommendations?.map { it.name })
+        assertEquals(
+            "https://aniwave.cx/watch/related-show-8/ep-1",
+            loaded.recommendations?.single()?.url,
+        )
+    }
 }

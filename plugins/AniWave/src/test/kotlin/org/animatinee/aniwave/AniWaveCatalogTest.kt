@@ -78,6 +78,26 @@ class AniWaveCatalogTest {
     }
 
     @Test
+    fun arbitraryGenreUsesItsOwnArchiveAndPagination() = runBlocking {
+        val first = "$base/genres/slice-of-life/"
+        val second = "$base/genres/slice-of-life/page/2/"
+        val pages = mapOf(
+            first to listing(
+                card("/series/quiet/", "Quiet Life"),
+                """<div class="pagination"><a class="next page-numbers" href="$second">Next</a></div>""",
+            ),
+            second to listing(card("/series/quiet-2/", "Quiet Life 2")),
+        )
+        val catalog = AniWaveCatalog(base) { pages.getValue(it) }
+
+        assertEquals(listOf("Quiet Life"), catalog.genre(1, "slice-of-life").cards.map { it.title })
+        assertTrue(catalog.genre(1, "slice-of-life").hasNext)
+        assertEquals(listOf("Quiet Life 2"), catalog.genre(2, "slice-of-life").cards.map { it.title })
+        assertFalse(catalog.genre(2, "slice-of-life").hasNext)
+        assertTrue(catalog.genre(1, "slice/of-life").cards.isEmpty())
+    }
+
+    @Test
     fun ecchiAndEroticaOnlyRequestTheirOwnGenreAndNextPage() = runBlocking {
         val ecchi = "$base/series/?genre%5B%5D=ecchi&status=&type=&order=update"
         val erotica = "$base/series/?genre%5B%5D=erotica&status=&type=&order=update"

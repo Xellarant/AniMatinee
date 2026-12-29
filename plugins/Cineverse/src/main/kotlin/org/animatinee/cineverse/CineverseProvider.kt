@@ -18,8 +18,6 @@ import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
-import java.net.URI
-import java.net.URISyntaxException
 
 internal enum class CineverseBrand(val displayName: String, val baseUrl: String) {
     RETROCRUSH("RetroCrush", "https://www.retrocrush.tv"),
@@ -58,6 +56,7 @@ internal data class CineverseEpisode(
     val id: String, val name: String,
     val season: Int? = null, val number: Int? = null,
     val description: String? = null, val posterUrl: String? = null, val durationMinutes: Int? = null,
+    val watchUrl: String? = null,
 )
 
 internal interface CineverseCatalog {
@@ -78,17 +77,11 @@ internal class CineverseProvider(
     override val mainPage = mainPageOf("catalog" to "Catalog preview (website playback)")
     override val hasDownloadSupport = false
     override val hasChromecastSupport = false
+    // Cineverse's play API accepts browser-originated requests only. The host
+    // needs its embedded WebView to run the publisher's player JavaScript.
+    override val usesWebView = true
 
-    private val host = URI(brand.baseUrl).host
-    private val detailPath = Regex("""/details/[A-Za-z0-9_-]+/[^/]+/?""")
-
-    private fun validTitleUrl(url: String): Boolean {
-        val uri = try { URI(url) } catch (_: URISyntaxException) { return false }
-        return uri.scheme.equals("https", true) && uri.host.equals(host, true) &&
-            (uri.port == -1 || uri.port == 443) && uri.rawUserInfo == null && uri.rawFragment == null && uri.rawQuery == null &&
-            detailPath.matches(uri.rawPath.orEmpty()) && detailPath.matches(uri.path.orEmpty()) &&
-            uri.path.split('/').none { it == "." || it == ".." || '\\' in it }
-    }
+    private fun validTitleUrl(url: String): Boolean = CineverseWebView.movieUrl(brand, url) != null
 
     private fun card(title: CineverseTitle): SearchResponse? {
         if (title.name.isBlank() || !validTitleUrl(title.url)) return null
@@ -123,8 +116,11 @@ internal class CineverseProvider(
         val title = details.title
         val response = if (title.series) {
             val episodes = details.episodes.map { item ->
-                // The fragment is an app-local bookmark, never a CDN URL or playback credential.
-                newEpisode("$url#episode=${item.id}", initializer = {
+                // This is a public watch-page bookmark for the host WebView,
+                // never a CDN URL or playback credential.
+                val watchUrl = item.watchUrl ?: CineverseWebView.episodeUrl(brand, item.id, item.name)
+                    ?: throw ErrorLoadingException("This $name episode has no safe watch page.")
+                newEpisode(watchUrl, initializer = {
                     name = item.name
                     season = item.season
                     episode = item.number
@@ -135,7 +131,9 @@ internal class CineverseProvider(
             }
             newTvSeriesLoadResponse(title.name, url, title.type, episodes)
         } else {
-            newMovieLoadResponse(title.name, url, title.type, dataUrl = url)
+            val watchUrl = CineverseWebView.movieUrl(brand, url)
+                ?: throw ErrorLoadingException("This $name movie has no safe watch page.")
+            newMovieLoadResponse(title.name, url, title.type, dataUrl = watchUrl)
         }
         response.posterUrl = title.posterUrl ?: title.backgroundUrl
         response.backgroundPosterUrl = title.backgroundUrl
@@ -149,5 +147,11 @@ internal class CineverseProvider(
 
     override suspend fun loadLinks(
         data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit,
-    ): Boolean = throw ErrorLoadingException("This is a catalog preview. For playback options, visit the $name website.")
+    ): Boolean {
+        val watchUrl = CineverseWebView.playbackUrl(brand, data)
+            ?: throw ErrorLoadingException("Invalid $name watch page.")
+        throw ErrorLoadingException(
+            "$name playback requires the CloudStream host's embedded WebView. Open $watchUrl in that WebView.",
+        )
+    }
 }

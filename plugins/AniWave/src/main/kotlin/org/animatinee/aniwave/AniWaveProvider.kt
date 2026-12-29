@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -194,6 +195,15 @@ internal class AniWaveProvider(
     private suspend fun searchCatalog(query: String): List<SearchResponse> {
         val term = query.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
         if (term.toHttpUrlOrNull() != null) return searchUrl(term)
+        val genre = AniWaveShelf.fromGenreQuery(term)
+        val genreSlug = AniWaveShelf.genreSlug(term)
+        if (genreSlug != null || AniWaveShelf.isGenreQuery(term)) {
+            return when {
+                genre != null -> catalog.home(1, genre).cards.map(::card)
+                genreSlug != null -> catalog.genre(1, genreSlug).cards.map(::card)
+                else -> emptyList()
+            }
+        }
         val archive = AniWaveArchive.entries.filter { it.matches(term) }.mapNotNull { entry ->
             available { catalog.detail(entry.series) }?.takeIf {
                 it.card.title == entry.title && it.year == entry.year
@@ -210,9 +220,9 @@ internal class AniWaveProvider(
         val classics = cx.classics.filter { card -> card.aliases.any { it.contains(term, ignoreCase = true) } }
         if (newer == null && stream == null && classics.isEmpty() && archive.isEmpty()) throw ErrorLoadingException(
             failureMessage ?: "Unable to search the AniWave catalog.")
-        return archive + (newer.orEmpty().distinctBy { it.id }.map { cxCard(it, false) }) +
+        return (archive + (newer.orEmpty().distinctBy { it.id }.map { cxCard(it, false) }) +
             stream.orEmpty().map(::streamCard).distinctBy { it.url } +
-            classics.map { cxCard(it, false) }
+            classics.map { cxCard(it, false) }).distinctBy { it.url }
     }
 
     private suspend fun searchUrl(value: String): List<SearchResponse> {
@@ -309,7 +319,10 @@ internal class AniWaveProvider(
         response.tags = detail.tags
         response.year = detail.year
         response.duration = detail.durationMinutes
-        if (matched != null) response.addCredits(cx.archiveCredits(matched), dubbed?.let { CxEdition.single(it) } ?: CxEdition.ALL)
+        if (matched != null) {
+            response.addCredits(cx.archiveCredits(matched), dubbed?.let { CxEdition.single(it) } ?: CxEdition.ALL)
+            response.recommendations = recommendationCards(matched)
+        }
         return response
     }
 
@@ -358,10 +371,11 @@ internal class AniWaveProvider(
         response.tags = detail.genres
         response.duration = detail.duration
         response.addCredits(detail, edition)
+        response.recommendations = recommendationCards(detail)
         return response
     }
 
-    private fun streamDetail(original: AniWaveStreamDetail, url: String): LoadResponse {
+    private suspend fun streamDetail(original: AniWaveStreamDetail, url: String): LoadResponse {
         val item = original.card
         val response = if (item.kind == AniWaveKind.MOVIE && original.episodes.size <= 1) {
             newMovieLoadResponse(item.title, url, streamType(item.kind), dataUrl = original.episodes.singleOrNull()?.url.orEmpty())
@@ -380,8 +394,26 @@ internal class AniWaveProvider(
         response.plot = original.plot
         response.year = original.year
         response.tags = original.tags
+        response.recommendations = streamRecommendations(original)
         return response
     }
+
+    private suspend fun streamRecommendations(original: AniWaveStreamDetail): List<SearchResponse>? {
+        return withTimeoutOrNull(8_000) {
+            val year = original.year ?: return@withTimeoutOrNull null
+            val format = when (original.card.kind) {
+                AniWaveKind.ANIME -> "TV"
+                AniWaveKind.MOVIE -> "MOVIE"
+                AniWaveKind.OVA -> "OVA"
+            }
+            val matched = available { match.catalogTitle(original.card.title, year, format) }
+                ?: return@withTimeoutOrNull null
+            recommendationCards(matched)
+        }
+    }
+
+    private suspend fun recommendationCards(detail: AniWaveCxDetail): List<SearchResponse>? =
+        available { cx.recommendations(detail) }?.map { cxCard(it, false) }?.ifEmpty { null }
 
     override suspend fun loadLinks(
         data: String,
@@ -496,7 +528,7 @@ internal class AniWaveProvider(
     private fun normalizeTitle(value: String): String =
         value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
 
-    private fun emitStreamOptions(
+    private suspend fun emitStreamOptions(
         options: AniWaveCxOptions,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit,

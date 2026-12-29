@@ -57,6 +57,7 @@ internal data class AniWaveCxDetail(
     val rating: Double? = null,
     val ageRating: String? = null,
     val cast: List<AniWaveCredit> = emptyList(),
+    val recommendations: List<AniWaveCxCard> = emptyList(),
 )
 
 internal class AniWaveCxCatalog(
@@ -194,6 +195,9 @@ internal class AniWaveCxCatalog(
                 cast = enriched.cast.ifEmpty { listing.cast },
             )
         }
+
+    suspend fun recommendations(detail: AniWaveCxDetail): List<AniWaveCxCard> =
+        descriptions.recommendations(detail)
 
     suspend fun archiveCredits(detail: AniWaveCxDetail) = classification.supplement(detail)
 

@@ -56,6 +56,7 @@ class CineverseProviderTest {
             )
             val catalog = Catalog(listOf(details))
             val provider = CineverseProvider(brand, catalog)
+            assertTrue(provider.usesWebView)
             val shelf = provider.getMainPage(1, request(provider)).items.single()
             assertEquals("Catalog preview (website playback)", shelf.name)
             val home = shelf.list.single()
@@ -81,7 +82,12 @@ class CineverseProviderTest {
             assertEquals(details.durationMinutes, loaded.duration)
             assertEquals(details.genres, loaded.tags)
             assertEquals(details.contentRating, loaded.contentRating)
-            if (!series) assertEquals(url, (loaded as MovieLoadResponse).dataUrl)
+            if (!series) {
+                assertEquals(
+                    "${brand.baseUrl}/watch/fixture-123/sample-title?vod_type=",
+                    (loaded as MovieLoadResponse).dataUrl,
+                )
+            }
         }
     }
 
@@ -111,7 +117,7 @@ class CineverseProviderTest {
             assertEquals("Episode synopsis", first.description)
             assertEquals(still, first.posterUrl)
             assertEquals(25, first.runTime)
-            assertEquals("$url#episode=e6", first.data)
+            assertEquals("${brand.baseUrl}/watch/e6/An-episode?vod_type=", first.data)
             val second = loaded.episodes.last()
             assertEquals(hero, second.posterUrl)
             assertNull(second.description)
@@ -178,8 +184,7 @@ class CineverseProviderTest {
                 val failure = assertThrows(ErrorLoadingException::class.java) {
                     runBlocking { provider.loadLinks(data, false, { error("Unexpected subtitle") }, { error("Unexpected stream") }) }
                 }
-                assertTrue(failure.message.orEmpty().contains("catalog preview"))
-                assertTrue(failure.message.orEmpty().contains("${brand.displayName} website"))
+                assertTrue(failure.message.orEmpty().contains("embedded WebView"))
             }
             assertTrue(catalog.requested.isEmpty())
         }

@@ -76,7 +76,10 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
             val title = item.selectFirst(".name, .d-title, .title")?.text()?.trim()
                 ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val kind = streamKind(item.selectFirst(".meta .right, .type")?.text()) ?: return@mapNotNull null
-            AniWaveStreamCard(title, href, item.selectFirst("img[src]")?.let { absoluteAttr(it, "src", url) }, kind)
+            val poster: String? = item.selectFirst("img[src]")?.let { image: Element ->
+                absoluteAttr(image, "src", url)
+            }
+            AniWaveStreamCard(title, href, poster, kind)
         }.distinctBy { it.url }
         val next = doc.selectFirst("a[rel=next], .pagination a.next[href]") != null
         return cards to next
@@ -106,9 +109,12 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
             AniWaveStreamEpisode(episodeUrl, number, row.text().trim().takeIf { it.isNotBlank() }, servers)
         }.distinctBy { it.url }.sortedBy { it.number }
         val format = streamKind(fields["Type"]) ?: return null
+        val poster: String? = root.selectFirst("#w-info img[src]")?.let { image: Element ->
+            absoluteAttr(image, "src", watch.url)
+        }
         return AniWaveStreamDetail(
             AniWaveStreamCard(
-                title, watch.url, root.selectFirst("#w-info img[src]")?.let { absoluteAttr(it, "src", watch.url) },
+                title, watch.url, poster,
                 format,
             ),
             root.selectFirst("#w-info .description, #w-info .synopsis, #w-info .desc")?.text()

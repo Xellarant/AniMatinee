@@ -4,7 +4,7 @@ The shared [EstablishedFeaturesTest](../tests/contract/kotlin/org/animatinee/che
 
 | Module | Required providers | Required home categories |
 | --- | --- | --- |
-| AniWave | AniWave | English Dubbed, Anime Classics, Trending on AniWave.cx, Recently Subbed on AniWave.cx, Ecchi, Erotica |
+| AniWave | AniWave | English Dubbed, Anime Classics, Trending, Recently Subbed, Ecchi, Erotica |
 | PlutoTV | Pluto TV | On demand |
 | Cineverse | RetroCrush and Midnight Pulp | Catalog preview (website playback), for each brand |
 

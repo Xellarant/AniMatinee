@@ -64,7 +64,14 @@ class AniWaveSubFallbackTest {
                 cxInfo -> { detailRequests++; info }
                 else -> error("Unexpected fixture URL")
             }
-        }, { _, _ -> searches++; throw IOException("Title search unavailable") })
+        }, { _, body ->
+            if (body.contains(""""search"""")) {
+                searches++
+                throw IOException("Title search unavailable")
+            }
+            """{"data":{"Media":{"id":176496,"format":"TV","title":{"english":"$title"},
+                "description":"Fixture synopsis","relations":{"edges":[]},"recommendations":{"nodes":[]}}}}"""
+        })
         val show = provider.load(series) as AnimeLoadResponse
         val saved = show.episodes.getValue(DubStatus.Subbed).single()
         assertEquals(13, saved.episode)
