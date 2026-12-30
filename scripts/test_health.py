@@ -48,6 +48,43 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(title, "[Provider health] Example / Film")
         self.assertTrue(body.startswith(issue_marker("Example", "Film")))
 
+    def test_partial_report_leaves_missing_provider_incident_alone(self):
+        self.module("Cineverse")
+        self.report("Cineverse", [{"provider": "RetroCrush", "failure": None}])
+        recovered = {"number": 4}
+        self.issues.open_incidents.return_value = {
+            issue_marker("Cineverse", "Midnight Pulp"): {"number": 3},
+            issue_marker("Cineverse", "RetroCrush"): recovered,
+        }
+        with patch("builtins.print") as output:
+            self.assertEqual(1, self.run_report())
+            output.assert_any_call("Cineverse: missing home results for Midnight Pulp")
+        self.issues.open.assert_not_called()
+        self.issues.resolve.assert_called_once_with(recovered, self.run_url)
+
+    def test_same_count_substitution_cannot_cover_missing_provider(self):
+        self.module("Cineverse")
+        self.report("Cineverse", [
+            {"provider": "Midnight Pulp", "failure": None},
+            {"provider": "Other brand", "failure": None},
+        ])
+        self.assertEqual(1, self.run_report())
+        self.issues.open.assert_not_called()
+        self.issues.resolve.assert_not_called()
+
+    def test_additional_providers_are_allowed_and_their_failures_still_count(self):
+        self.module("Cineverse")
+        rows = [{"provider": name, "failure": None}
+                for name in ("Midnight Pulp", "RetroCrush", "New brand")]
+        self.report("Cineverse", rows)
+        self.assertEqual(0, self.run_report())
+        self.issues.open.assert_not_called()
+        rows[-1]["failure"] = "Timed out"
+        self.report("Cineverse", rows)
+        self.assertEqual(1, self.run_report())
+        self.issues.open.assert_called_once()
+        self.assertEqual(self.issues.open.call_args.args[0], "[Provider health] Cineverse / New brand")
+
     def test_repeat_failure_does_not_create_or_close_issue(self):
         self.module("Example")
         self.report("Example", [{"provider": "TV", "failure": "Timed out"}])
