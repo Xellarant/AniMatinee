@@ -1,0 +1,41 @@
+{
+  "AniWave": {
+    "version": 279,
+    "fileHash": "sha256-529f6857979bd959ebd57683278f2a0bf81222d11311715a9ba4bc97b4de33a2",
+    "tests": "unknown",
+    "home": "unknown",
+    "search": "unknown",
+    "metadata": "unknown",
+    "playback": "unknown",
+    "known_issues": "unknown",
+    "regressions": "unknown",
+    "google_tv": "unknown",
+    "evidence": "Dev 279 from 41603f09dc5fd1accfae94eb5e44a4f6bd013c3d. Catalog size, package SHA-256, embedded name/version and build inputs matched master 41603f0. Publication 52577766711 passed and the release directory is unchanged. Tooling CI 52766053183 passed. Cloud shell unavailable. No fresh signature, live or device proof. New bytes since v274. The December 29 scheduled run failed seven of 16 cases on earlier source. A fresh 16-case dispatch, home, search, title details, episode audio flags, bookmark playback and captions remain unverified on this build. Retest on Google TV including seeking and resume."
+  },
+  "Cineverse": {
+    "version": 261,
+    "fileHash": "sha256-7a12938ab2b8d13488e4986afc445b3252feddc6666d63354c11f6c5e03fe041",
+    "tests": "unknown",
+    "home": "unknown",
+    "search": "unknown",
+    "metadata": "unknown",
+    "playback": "unknown",
+    "known_issues": "unknown",
+    "regressions": "unknown",
+    "google_tv": "unknown",
+    "evidence": "Dev 261 from f026f1588e018347188b26677e7fb149201bc066. Catalog size, package SHA-256, embedded name/version and build inputs matched master 41603f0. Publication 52443803695 passed and the release directory is unchanged. Tooling CI 52766053183 passed. Cloud shell unavailable. No fresh signature, live or device proof. Unchanged since December 29. Recheck RetroCrush and Midnight Pulp homes, search, preview details, art and website handoff on Google TV. Native playback remains unavailable."
+  },
+  "PlutoTV": {
+    "version": 139,
+    "fileHash": "sha256-c3df0c546bb3d0960cb5a223448e07f8fa62a9e1f249cbcd61803f3c449152bf",
+    "tests": "unknown",
+    "home": "unknown",
+    "search": "unknown",
+    "metadata": "unknown",
+    "playback": "unknown",
+    "known_issues": "unknown",
+    "regressions": "unknown",
+    "google_tv": "unknown",
+    "evidence": "Dev 139 from e6084168dbc60c2fdbbf771896b176d5d9cd8ad3. Catalog size, package SHA-256, embedded name/version and build inputs matched master 41603f0. Publication 48391720388 passed and the release directory is unchanged. Tooling CI 52766053183 passed. Cloud shell unavailable. No fresh signature, live or device proof. The same package retains three days. Recheck home, Yu-Gi-Oh! search, series and episode details and the US guest playlists. Verify saved episodes, playback, seeking, resume and available captions on Google TV."
+  }
+}
