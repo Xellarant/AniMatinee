@@ -144,7 +144,7 @@ class AniWaveDiagnosticsTest {
         assertEquals(upstream.message, failure.message)
     }
 
-    @Test fun streamMatchPreservesVerifiedDetailFailureInsteadOfReportingNoMatch() {
+    @Test fun nativeStreamDetailSurvivesOptionalCrossCatalogMetadataOutage() {
         val html = """<div id="watch-page" data-id="81553" data-slug="one-piece-81553">
             <div id="w-episodes"><div class="episodes"><a href="/watch/one-piece-81553/ep-1" data-num="1">1</a></div></div>
             <div id="w-info"><div class="binfo"><div class="info"><h1 class="title">One Piece</h1>
@@ -153,10 +153,11 @@ class AniWaveDiagnosticsTest {
         val upstream = rejected(AniWaveStage.CATALOG, "https://aniwave.cx/api-proxy/info/21?source=anilist", 503)
         val provider = AniWaveProvider({ url -> if (url.startsWith("https://aniwaves.stream/")) html else throw upstream },
             { _, _ -> error("Do not mask the verified detail outage with another search") })
-        val failure = assertThrows(ErrorLoadingException::class.java) {
-            runBlocking { provider.load("https://aniwaves.stream/watch/one-piece-81553#sub") }
+        val detail = runBlocking {
+            provider.load("https://aniwaves.stream/watch/one-piece-81553#sub") as com.lagradost.cloudstream3.AnimeLoadResponse
         }
-        assertEquals(upstream.message, failure.message)
+        assertEquals("One Piece", detail.name)
+        assertEquals(listOf(1), detail.episodes.values.flatten().map { it.episode })
     }
 
     @Test fun nativePlaybackFailureSurvivesAnUnavailableCrossCatalogFallback() = runBlocking {

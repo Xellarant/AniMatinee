@@ -83,10 +83,42 @@ class AniWaveProviderTest {
     }
 
     @Test
+    fun homeKeepsStreamResultsWhenLegacyDiscoveryFails() = runBlocking {
+        val stream = """<div id="list-items"><div class="item">
+          <a href="/watch/stream-title-701">
+            <img src="https://img.test/stream.jpg"><div class="meta"><div class="right">TV</div></div>
+          </a><div class="info"><a class="name" href="/watch/stream-title-701">Stream Title</a></div>
+        </div></div>"""
+        val provider = AniWaveProvider { url ->
+            when (url) {
+                "https://aniwave.si/series/?status=&type=&order=update" ->
+                    throw AniWaveRequestException(
+                        AniWaveFailure.at(AniWaveStage.CATALOG, url, AniWaveProblem.HTTP, 503),
+                    )
+                "https://aniwaves.stream/browse/new" -> stream
+                else -> error("Unexpected discovery URL: $url")
+            }
+        }
+
+        val response = provider.getMainPage(1, MainPageRequest("Recently Updated", "catalog", false))
+
+        assertEquals(listOf("Stream Title"), response.items.single().list.map { it.name })
+    }
+
+    @Test
     fun genreSearchUsesTheGenreRouteAndLeavesPlainTitleSearchUnchanged() = runBlocking {
         val action = """<div class="postbody"><div class="listupd"><article class="bs"><div class="bsx">
             <a href="/series/action-title/"><div class="tt"><h2>Action Title</h2></div>
             <div class="typez">Anime</div></a></div></article></div></div>"""
+        val streamAction = """<div id="list-items"><div class="item">
+          <div class="ani poster"><a href="/watch/action-title-700">
+            <img src="https://img.test/action.jpg"><div class="meta"><div class="right">TV</div></div>
+          </a></div><div class="info"><a class="name d-title" href="/watch/action-title-700">Action Title</a></div>
+        </div><div class="item">
+          <div class="ani poster"><a href="/watch/stream-only-701">
+            <img src="https://img.test/stream.jpg"><div class="meta"><div class="right">TV</div></div>
+          </a></div><div class="info"><a class="name d-title" href="/watch/stream-only-701">Stream Only</a></div>
+        </div></div>"""
         val sciFi = action.replace("action-title", "sci-fi-title").replace("Action Title", "Sci-Fi Title")
         val sliceOfLife = action.replace("action-title", "slice-of-life-title").replace("Action Title", "Slice of Life Title")
         val genreRequests = mutableListOf<String>()
@@ -94,23 +126,31 @@ class AniWaveProviderTest {
             genreRequests += url
             when (url) {
                 "https://aniwave.si/genres/action/" -> action
+                "https://aniwaves.stream/genre/action" -> streamAction
                 "https://aniwave.si/genres/sci-fi/" -> sciFi
                 "https://aniwave.si/genres/slice-of-life/" -> sliceOfLife
                 "https://aniwave.si/genres/unknown/" -> """<div class="postbody"><div class="listupd"><h3>Not Found</h3></div></div>"""
+                "https://aniwaves.stream/genre/sci-fi",
+                "https://aniwaves.stream/genre/slice-of-life",
+                "https://aniwaves.stream/genre/unknown",
+                -> """<div id="list-items"></div>"""
                 else -> error("Unexpected genre URL: $url")
             }
         }
 
-        assertEquals(listOf("Action Title"), genreProvider.search("genre: Action").map { it.name })
+        assertEquals(listOf("Action Title", "Stream Only"), genreProvider.search("genre: Action").map { it.name })
         assertEquals(listOf("Sci-Fi Title"), genreProvider.search("GENRE:Sci Fi").map { it.name })
         assertEquals(listOf("Slice of Life Title"), genreProvider.search("genre: Slice of Life").map { it.name })
         assertEquals(
-            listOf(
+            setOf(
                 "https://aniwave.si/genres/action/",
+                "https://aniwaves.stream/genre/action",
                 "https://aniwave.si/genres/sci-fi/",
+                "https://aniwaves.stream/genre/sci-fi",
                 "https://aniwave.si/genres/slice-of-life/",
+                "https://aniwaves.stream/genre/slice-of-life",
             ),
-            genreRequests,
+            genreRequests.toSet(),
         )
         assertTrue(genreProvider.search("genre:unknown").isEmpty())
 
@@ -132,6 +172,39 @@ class AniWaveProviderTest {
     }
 
     @Test
+    fun catalogMergeKeepsSameNamedPreferredSeasonsAndDropsOnlyCrossCatalogDuplicates() = runBlocking {
+        val legacy = """<div class="postbody"><div class="listupd">
+            <article class="bs"><div class="bsx"><a href="/series/shared-legacy/">
+              <div class="tt"><h2>Shared Title</h2></div><div class="typez">Anime</div>
+            </a></div></article>
+            <article class="bs"><div class="bsx"><a href="/series/legacy-only/">
+              <div class="tt"><h2>Legacy Only</h2></div><div class="typez">Anime</div>
+            </a></div></article>
+        </div></div>"""
+        val stream = """<div id="list-items">
+            <div class="item"><a href="/watch/shared-700"><div class="meta"><div class="right">TV</div></div></a>
+              <div class="info"><a class="name" href="/watch/shared-700">Shared Title</a></div></div>
+            <div class="item"><a href="/watch/shared-701"><div class="meta"><div class="right">TV</div></div></a>
+              <div class="info"><a class="name" href="/watch/shared-701">Shared Title</a></div></div>
+        </div>"""
+        val provider = AniWaveProvider { url ->
+            when (url) {
+                "https://aniwave.si/genres/action/" -> legacy
+                "https://aniwaves.stream/genre/action" -> stream
+                else -> error("Unexpected genre URL: $url")
+            }
+        }
+
+        val results = provider.search("genre: action")
+
+        assertEquals(listOf("Shared Title", "Shared Title", "Legacy Only"), results.map { it.name })
+        assertEquals(
+            listOf("https://aniwaves.stream/watch/shared-700", "https://aniwaves.stream/watch/shared-701"),
+            results.take(2).map { it.url },
+        )
+    }
+
+    @Test
     fun animeDetailsExposePreviewsAndTheEpisodePageAsThePlaybackBookmark() = runBlocking {
         val provider = AniWaveProvider({ url ->
             assertEquals(titleUrl, url)
@@ -147,6 +220,116 @@ class AniWaveProviderTest {
         assertEquals(1, episode.episode)
         assertEquals(poster, episode.posterUrl)
         assertEquals(episodeUrl, episode.data)
+    }
+
+    @Test
+    fun legacyDetailsUseOptionalCxMetadataForPolishedPresentation() = runBlocking {
+        val legacy = """
+            <div class="postbody"><div class="bigcontent"><div class="thumbook"><div class="thumb"></div></div>
+              <div class="infox"><h1 class="entry-title">Example (Sub)</h1>
+                <div class="spe"><span><b>Released:</b> 2024</span><span><b>Duration:</b> Unknown</span>
+                  <span><b>Type:</b> Anime</span></div>
+              </div>
+            </div><div class="synp"><div class="entry-content"></div></div>
+            <div class="eplister"><ul><li><a href="$episodeUrl"><div class="epl-num">1</div>
+              <div class="epl-title">Example (Sub) Episode 1</div></a></li></ul></div></div>
+        """.trimIndent()
+        val cxInfo = """{"status":"success","data":{"id":77,"title":{"english":"Example"},"format":"TV",
+            "year":2024,"poster":"https://img.test/poster.jpg","banner":"https://img.test/banner.jpg",
+            "genres":["Action"],"duration":24,"ageRating":"PG-13",
+            "episodes":[{"episodeNumber":1,"title":"Example Episode 1","thumbnail":"https://img.test/episode.jpg",
+                "synopsis":"Episode plot"}]}}"""
+        val search = """{"data":{"Page":{"media":[{"id":77,"title":{"english":"Example"},
+            "format":"TV","year":2024}]}}}"""
+        val metadata = """{"data":{"Media":{"id":77,"format":"TV","title":{"english":"Example"},
+            "description":"Enriched synopsis","averageScore":82,"characters":{"edges":[]},"relations":{"edges":[]},
+            "recommendations":{"nodes":[{"mediaRecommendation":{"id":88,"type":"ANIME","format":"TV",
+              "title":{"english":"Related"},"coverImage":{"large":"https://img.test/related.jpg"},
+              "startDate":{"year":2025}}}]}}}}"""
+
+        val provider = AniWaveProvider(
+            get = { url ->
+                when (url) {
+                    titleUrl -> legacy
+                    "https://aniwave.cx/api-proxy/info/77?source=anilist" -> cxInfo
+                    else -> error("Unexpected metadata request: $url")
+                }
+            },
+            postJson = { url, body ->
+                assertEquals("https://aniwave.cx/api/anilist", url)
+                if (body.contains(""""search":"Example"""")) search else metadata
+            },
+        )
+
+        val detail = provider.load(titleUrl) as AnimeLoadResponse
+        assertEquals("Enriched synopsis", detail.plot)
+        assertEquals("https://img.test/poster.jpg", detail.posterUrl)
+        assertEquals("https://img.test/banner.jpg", detail.backgroundPosterUrl)
+        assertEquals(listOf("Action"), detail.tags)
+        assertEquals(2024, detail.year)
+        assertEquals(24, detail.duration)
+        assertEquals("PG-13", detail.contentRating)
+        assertTrue(detail.score != null)
+        assertEquals(listOf("Related"), detail.recommendations?.map { it.name })
+
+        val episode = detail.episodes.getValue(DubStatus.Subbed).single()
+        assertEquals("https://img.test/episode.jpg", episode.posterUrl)
+        assertEquals("Episode plot", episode.description)
+    }
+
+    @Test
+    fun completeLegacyDetailsStillUseOptionalCxMetadataAndEpisodePreviews() = runBlocking {
+        val legacy = """
+            <div class="postbody"><div class="bigcontent"><div class="thumbook">
+              <div class="thumb"><img src="$poster"></div></div>
+              <div class="infox"><h1 class="entry-title">Example</h1>
+                <div class="spe"><span><b>Released:</b> 2024</span><span><b>Duration:</b> 24 min.</span>
+                  <span><b>Type:</b> Anime</span></div>
+                <div class="genxed"><a>Adventure</a></div>
+              </div>
+            </div><div class="synp"><div class="entry-content">Legacy synopsis</div></div>
+            <div class="eplister"><ul><li><a href="$episodeUrl"><div class="epl-num">1</div>
+              <div class="epl-title">Example Episode 1</div></a></li></ul></div></div>
+        """.trimIndent()
+        val cxInfo = """{"status":"success","data":{"id":77,"title":{"english":"Example"},"format":"TV",
+            "year":2024,"poster":"https://img.test/poster.jpg","banner":"https://img.test/banner.jpg",
+            "genres":["Action"],"duration":24,"ageRating":"PG-13",
+            "episodes":[{"episodeNumber":1,"title":"Example Episode 1","thumbnail":"https://img.test/episode.jpg",
+                "synopsis":"Episode plot"}]}}"""
+        val search = """{"data":{"Page":{"media":[{"id":77,"title":{"english":"Example"},
+            "format":"TV","year":2024}]}}}"""
+        val metadata = """{"data":{"Media":{"id":77,"format":"TV","title":{"english":"Example"},
+            "description":"Enriched synopsis","averageScore":82,"characters":{"edges":[]},
+            "relations":{"edges":[]},"recommendations":{"nodes":[{"mediaRecommendation":{
+              "id":88,"type":"ANIME","format":"TV","title":{"english":"Related"},
+              "coverImage":{"large":"https://img.test/related.jpg"},"startDate":{"year":2025}}}]}}}}"""
+
+        val provider = AniWaveProvider(
+            get = { url ->
+                when (url) {
+                    titleUrl -> legacy
+                    "https://aniwave.cx/api-proxy/info/77?source=anilist" -> cxInfo
+                    else -> error("Unexpected metadata request: $url")
+                }
+            },
+            postJson = { url, body ->
+                assertEquals("https://aniwave.cx/api/anilist", url)
+                if (body.contains(""""search":"Example"""")) search else metadata
+            },
+        )
+
+        val detail = provider.load(titleUrl) as AnimeLoadResponse
+
+        assertEquals("Legacy synopsis", detail.plot)
+        assertEquals(poster, detail.posterUrl)
+        assertEquals("https://img.test/banner.jpg", detail.backgroundPosterUrl)
+        assertEquals(listOf("Adventure", "Action"), detail.tags)
+        assertEquals("PG-13", detail.contentRating)
+        assertTrue(detail.score != null)
+        assertEquals(listOf("Related"), detail.recommendations?.map { it.name })
+        val episode = detail.episodes.getValue(DubStatus.None).single()
+        assertEquals("https://img.test/episode.jpg", episode.posterUrl)
+        assertEquals("Episode plot", episode.description)
     }
 
     @Test

@@ -5,8 +5,12 @@ import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.fasterxml.jackson.databind.ObjectMapper
+import java.io.InterruptedIOException
 import java.net.URI
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -21,19 +25,20 @@ import org.junit.runners.Parameterized
 @RunWith(Parameterized::class)
 class AniWaveLivePlaybackTest(
     private val label: String, private val bookmark: String, private val number: Int,
-    private val dubbed: Boolean, private val directBookmark: Boolean,
+    private val edition: String, private val directBookmark: Boolean,
 ) {
     companion object {
         @JvmStatic @Parameterized.Parameters(name = "{0}")
         fun cases(): List<Array<Any>> = listOf<Array<Any>>(
-            arrayOf("stream title / One Piece 1 sub", "https://aniwaves.stream/watch/one-piece-81553#sub", 1, false, false),
-            arrayOf("stream episode / One Piece 2 dub", "https://aniwaves.stream/watch/one-piece-81553/ep-2#dub", 2, true, true),
-            arrayOf("bz alias / One Piece 2 sub", "https://aniwave.bz/watch/one-piece-21/ep-2#sub", 2, false, false),
-            arrayOf("classic / Death Note 1 sub", "https://aniwave.cx/watch/death-note-1535/ep-1#sub", 1, false, false),
-            arrayOf("season / Solo Leveling 2 episode 1 dub", "https://aniwave.cx/watch/solo-leveling-season-2-176496/ep-1#dub", 1, true, false),
+            arrayOf("stream title / One Piece 1 sub", "https://aniwaves.stream/watch/one-piece-81553#sub", 1, "sub", false),
+            arrayOf("stream episode / One Piece 2 dub", "https://aniwaves.stream/watch/one-piece-81553/ep-2#dub", 2, "dub", true),
+            arrayOf("stream native / One Piece 1 all servers", "https://aniwaves.stream/watch/one-piece-81553/ep-1", 1, "any", true),
+            arrayOf("bz alias / One Piece 2 sub", "https://aniwave.bz/watch/one-piece-21/ep-2#sub", 2, "sub", false),
+            arrayOf("classic / Death Note 1 sub", "https://aniwave.cx/watch/death-note-1535/ep-1#sub", 1, "sub", false),
+            arrayOf("season / Solo Leveling 2 episode 1 dub", "https://aniwave.cx/watch/solo-leveling-season-2-176496/ep-1#dub", 1, "dub", false),
         ).let { cases ->
             if (System.getenv("ANIMATINEE_GHOST_LIVE") == "1") cases + listOf(arrayOf<Any>(
-                "catalog fallback / Ghost Meets Gal 1 dub", "https://aniwave.cx/watch/ghost-meets-gal-214703/ep-1#dub", 1, true, false,
+                "catalog fallback / Ghost Meets Gal 1 dub", "https://aniwave.cx/watch/ghost-meets-gal-214703/ep-1#dub", 1, "dub", false,
             )) else cases
         }
     }
@@ -55,7 +60,34 @@ class AniWaveLivePlaybackTest(
                         if (directBookmark) bookmark else checkNotNull(episode).data, false, captions::add, links::add,
                     ))
                     assertTrue("$label: no video links", links.isNotEmpty())
-                    assertTrue("$label: audio edition changed", links.all { it.name.contains(if (dubbed) "English dub" else "Subbed") })
+                    if (label == "stream native / One Piece 1 all servers") {
+                        val watch = checkNotNull(streamWatch(bookmark))
+                        val native = checkNotNull(AniWaveStreamCatalog(::aniWaveGuestPage).fullDetail(watch))
+                            .episodes.single { it.number == number }
+                        val byfms = native.servers.firstOrNull {
+                            it.label.equals("BYFMS", ignoreCase = true)
+                        }
+                        assertTrue(
+                            "$label: BYFMS is absent; advertised players=" +
+                                native.servers.map { "${it.label}:${URI(it.url).host}" },
+                            byfms != null,
+                        )
+                        val byfmsResult = AniWaveStreamPlayback().resolve(native.copy(servers = listOf(checkNotNull(byfms))))
+                        val byfmsProbe = if (byfmsResult.streams.isEmpty()) byseApiShape(byfms.url) else "playback source returned"
+                        assertTrue(
+                            "$label: BYFMS resolver returned no sources: " +
+                                byfmsResult.failures.joinToString { it.message } + "; $byfmsProbe",
+                            byfmsResult.streams.isNotEmpty(),
+                        )
+                        assertTrue("$label: BYFMS did not resolve through its advertised player", links.any {
+                            it.name.contains("BYFMS", ignoreCase = true)
+                        })
+                    }
+                    if (edition != "any") {
+                        assertTrue("$label: audio edition changed", links.all {
+                            it.name.contains(if (edition == "dub") "English dub" else "Subbed")
+                        })
+                    }
 
                     fun request(url: String, headers: Map<String, String>, referer: String = "", range: Boolean = false): Request {
                         val builder = Request.Builder().url(url)
@@ -163,7 +195,7 @@ class AniWaveLivePlaybackTest(
                     assertTrue("$label: no HLS or direct-MP4 link was checked", checkedHls || checkedMp4)
 
                     val english = captions.firstOrNull { it.lang.startsWith("English") }
-                    if (!dubbed && !bookmark.contains("aniwaves.stream")) {
+                    if (edition == "sub" && !bookmark.contains("aniwaves.stream")) {
                         assertTrue("$label: no English captions for subbed playback", english != null)
                     }
                     val track = english ?: captions.firstOrNull()
@@ -184,5 +216,45 @@ class AniWaveLivePlaybackTest(
             client.connectionPool.evictAll()
             client.dispatcher.executorService.shutdown()
         }
+    }
+}
+
+private fun byseApiShape(frame: String): String = try {
+    val frameUri = URI(frame)
+    val code = frameUri.path.trimEnd('/').substringAfterLast('/')
+    val frameOrigin = "${frameUri.scheme}://${frameUri.host}"
+    val client = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build()
+    val mapper = ObjectMapper()
+    val detailsUrl = "$frameOrigin/api/videos/$code/embed/details"
+    val (detailsStatus, detailsBody) = client.newCall(Request.Builder().url(detailsUrl).build()).execute().use {
+        it.code to it.peekBody(256 * 1024L).string()
+    }
+    if (detailsStatus !in 200..299) return "details HTTP $detailsStatus"
+    val details = mapper.readTree(detailsBody) ?: return "details response was not JSON"
+    val expectedDetails = setOf(
+        "id", "code", "title", "poster_url", "description", "created_at", "owner_private",
+    )
+    val missingDetails = expectedDetails.filterNot(details::has)
+    if (missingDetails.isNotEmpty()) {
+        val fields = if (details.isObject) details.fieldNames().asSequence().sorted().toList() else emptyList()
+        return "details HTTP $detailsStatus; missing fields=$missingDetails; response fields=$fields"
+    }
+
+    val directHere = details.path("direct_here_url").asText().takeIf(String::isNotBlank)
+        ?.let { value ->
+            runCatching {
+                val uri = frameUri.resolve(value)
+                val pathDepth = uri.path.split('/').count(String::isNotEmpty)
+                "host=${uri.host}; path segments=$pathDepth; query=${uri.rawQuery != null}"
+            }.getOrNull()
+        }
+    "details HTTP $detailsStatus; embed_frame_url=${details.path("embed_frame_url").isTextual && details.path("embed_frame_url").asText().isNotBlank()}; " +
+        (directHere?.let { "direct_here_url $it" } ?: "direct_here_url absent or invalid")
+} catch (error: Exception) {
+    when (error) {
+        is SSLException -> "API probe TLS failure"
+        is UnknownHostException -> "API probe DNS failure"
+        is InterruptedIOException -> "API probe timeout"
+        else -> "API probe connection or parse failure (${error::class.simpleName})"
     }
 }

@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.DubStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,6 +24,7 @@ class AniWaveStreamCatalogTest {
             <img src="https://qqqcdn.cloud/ani/81553.jpg">
             <div class="bmeta"><div class="meta">
               <div>Type: <span>TV</span></div><div>Premiered: <span>1999</span></div>
+              <div>Duration: <span>24 min</span></div>
             </div></div>
           </div>
           <div id="w-episodes"><a href="/watch/one-piece-81553/ep-1" data-num="1">1</a></div>
@@ -33,6 +35,20 @@ class AniWaveStreamCatalogTest {
             <li data-url="https://mfw09.org/e/english-dub" data-type="dub">MGCLD duplicate</li>
           </div>
         </div>
+    """.trimIndent()
+
+    private val genrePage = """
+        <div id="list-items"><div class="item">
+          <div class="ani poster"><a href="/watch/action-show-81554">
+            <img src="https://qqqcdn.cloud/ani/81554.jpg">
+            <div class="meta"><div class="right">TV</div></div>
+          </a></div><div class="info"><a class="name d-title" href="/watch/action-show-81554">Action Show</a></div>
+        </div></div>
+        <div class="pagination-wrap"><ul class="pagination">
+          <li class="page-item active"><a class="page-link" href="/genre/action?page=1">1</a></li>
+          <li class="page-item"><a class="page-link" href="/genre/action?page=2">2</a></li>
+          <li class="page-item"><a class="page-link" href="/genre/action?page=2"><i class="fas fa-angle-right"></i></a></li>
+        </ul></div>
     """.trimIndent()
 
     private val episodeTwo = title
@@ -61,18 +77,68 @@ class AniWaveStreamCatalogTest {
     }
 
     @Test
+    fun tvSpecialLabelsAreClassifiedAsOvas() = runBlocking {
+        val specialHome = home.replace("<div class=\"right\">TV</div>", "<div class=\"right\">TV Special | Bonus</div>")
+        val (cards, _) = AniWaveStreamCatalog { specialHome }.home(1)
+        assertEquals(AniWaveKind.OVA, cards.single().kind)
+
+        val specialDetail = AniWaveStreamCatalog {
+            title.replace("<span>TV</span>", "<span>TV Special</span>")
+        }.fullDetail(requireNotNull(streamWatch("https://aniwaves.stream/watch/one-piece-81553")))
+        assertEquals(AniWaveKind.OVA, requireNotNull(specialDetail).card.kind)
+    }
+
+    @Test
     fun detailKeepsStreamEpisodeAndAdvertisedServers() = runBlocking {
         val catalog = AniWaveStreamCatalog { title }
         val detail = catalog.fullDetail(requireNotNull(streamWatch("https://aniwaves.stream/watch/one-piece-81553")))
         requireNotNull(detail)
         assertEquals("One Piece", detail.card.title)
         assertEquals(1999, detail.year)
+        assertEquals(24, detail.durationMinutes)
         assertEquals(listOf(1), detail.episodes.map { it.number })
         assertEquals(
             listOf("ntwwju5fb.org", "playmogo.com", "mfw09.org"),
             detail.episodes.single().servers.map { java.net.URI(it.url).host },
         )
         assertEquals(listOf(false, false, true), detail.episodes.single().servers.map { it.dubbed })
+    }
+
+    @Test
+    fun genreRouteParsesCardsAndNumericNextPage() = runBlocking {
+        val requests = mutableListOf<String>()
+        val catalog = AniWaveStreamCatalog { url ->
+            requests += url
+            genrePage
+        }
+
+        val (cards, next) = catalog.genre(1, "action")
+
+        assertEquals(listOf("Action Show"), cards.map { it.title })
+        assertTrue(next)
+        assertEquals(listOf("https://aniwaves.stream/genre/action"), requests)
+
+        val (_, secondNext) = catalog.genre(2, "action")
+        assertFalse(secondNext)
+        assertEquals(
+            listOf(
+                "https://aniwaves.stream/genre/action",
+                "https://aniwaves.stream/genre/action?page=2",
+            ),
+            requests,
+        )
+    }
+
+    @Test
+    fun invalidGenreSlugNeverBuildsARequest() = runBlocking {
+        var requests = 0
+        val catalog = AniWaveStreamCatalog {
+            requests++
+            genrePage
+        }
+
+        assertEquals(emptyList<AniWaveStreamCard>(), catalog.genre(1, "../action").first)
+        assertEquals(0, requests)
     }
 
     @Test

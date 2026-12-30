@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.animatinee.aniwave
 
+import com.lagradost.cloudstream3.extractors.ByseSX
 import com.lagradost.cloudstream3.utils.ExtractorApi
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.extractorApis
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
@@ -18,6 +23,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  */
 internal class AniWaveStreamPlayback(
     private val apis: List<ExtractorApi> = extractorApis,
+    private val byseAlias: (String) -> ExtractorApi = { origin ->
+        ByseSX().apply { mainUrl = origin }
+    },
 ) {
     suspend fun resolve(
         episode: AniWaveStreamEpisode,
@@ -31,10 +39,11 @@ internal class AniWaveStreamPlayback(
                 continue
             }
             val api = apis.lastOrNull { normalizedOrigin(it.mainUrl) == frame.origin() }
-                ?: run {
-                    failures += AniWaveFailure.at(AniWaveStage.FRAME, server.url, AniWaveProblem.NO_SOURCES)
-                    continue
-                }
+                ?: if (server.label.equals("BYFMS", ignoreCase = true)) byseAlias(frame.origin()) else null
+            if (api == null) {
+                failures += AniWaveFailure.at(AniWaveStage.FRAME, server.url, AniWaveProblem.NO_SOURCES)
+                continue
+            }
             try {
                 val before = streams.size
                 val completed = withTimeoutOrNull(12_000) {
@@ -64,8 +73,8 @@ internal class AniWaveStreamPlayback(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                failures += AniWaveFailure.at(AniWaveStage.FRAME, server.url, AniWaveProblem.INVALID)
+            } catch (error: Exception) {
+                failures += AniWaveFailure.at(AniWaveStage.FRAME, server.url, extractorProblem(error))
             }
         }
         return AniWaveCxOptions(
@@ -82,6 +91,14 @@ internal class AniWaveStreamPlayback(
     private fun normalizedOrigin(value: String): String? = valid(value)?.takeIf {
         it.encodedPath == "/" && it.encodedQuery == null
     }?.origin()
+
+    private fun extractorProblem(error: Exception): AniWaveProblem = when (error) {
+        is SSLException -> AniWaveProblem.TLS
+        is UnknownHostException -> AniWaveProblem.DNS
+        is InterruptedIOException -> AniWaveProblem.TIMEOUT
+        is IOException -> AniWaveProblem.CONNECTION
+        else -> AniWaveProblem.INVALID
+    }
 
     private fun serverLabel(server: AniWaveStreamServer, host: String): String =
         listOfNotNull(

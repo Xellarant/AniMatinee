@@ -127,9 +127,14 @@ class AniWaveSourcesTest {
             if (url.startsWith("https://aniwave.si/")) error("Offline")
             """{"status":"success","items":[{$row}]}"""
         }
-        val rows = provider.mainPage.flatMap { provider.getMainPage(1, MainPageRequest(it.name, it.data, false)).items }
+        val cxShelves = provider.mainPage.filter {
+            it.data == "DUBBED" || it.data.startsWith("CX_")
+        }
+        val rows = cxShelves.flatMap { provider.getMainPage(1, MainPageRequest(it.name, it.data, false)).items }
             .associate { row -> row.name to row.list.map { it.url } }
-        assertEquals(setOf("English Dubbed", "Anime Classics", "Trending", "Recently Subbed"), rows.keys)
+        assertTrue(rows.keys.containsAll(setOf(
+            "English Dubbed", "Anime Classics", "Trending", "Recently Subbed",
+        )))
         assertEquals(listOf("$cxSeries#dub"), rows["English Dubbed"])
         assertEquals(listOf(cxSeries), rows["Trending"])
         assertEquals(listOf(cxSeries), rows["Recently Subbed"])

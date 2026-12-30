@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.animatinee.aniwave
 
+import com.lagradost.cloudstream3.AnimeLoadResponse
+import com.lagradost.cloudstream3.DubStatus
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.newSubtitleFile
 import com.lagradost.cloudstream3.utils.ExtractorApi
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.extractorApis
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import javax.net.ssl.SSLHandshakeException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -25,6 +28,60 @@ class AniWaveStreamPlaybackTest {
     )
 
     @Test
+    fun byfmsAliasUsesThePublishedByseExtractorForItsAdvertisedOrigin() = runBlocking {
+        val calls = mutableListOf<String>()
+        val byse = object : ExtractorApi() {
+            override val mainUrl = "https://ntwwju5fb.org"
+            override val name = "Byse"
+            override val requiresReferer = true
+            override suspend fun getUrl(
+                url: String,
+                referer: String?,
+                subtitleCallback: (SubtitleFile) -> Unit,
+                callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit,
+            ) {
+                calls += url
+                callback(newExtractorLink(name, name, "https://cdn.test/byse.m3u8", ExtractorLinkType.M3U8))
+            }
+        }
+        val result = AniWaveStreamPlayback(
+            apis = emptyList(),
+            byseAlias = { origin ->
+                assertEquals("https://ntwwju5fb.org", origin)
+                byse
+            },
+        ).resolve(episode.copy(servers = listOf(episode.servers.first())))
+
+        assertEquals(listOf("https://ntwwju5fb.org/e/abc"), calls)
+        assertEquals(listOf("https://cdn.test/byse.m3u8"), result.streams.map { it.url })
+        assertTrue(result.streams.single().hls)
+        assertTrue(result.failures.isEmpty())
+    }
+
+    @Test
+    fun reportsTlsFailuresWithoutExposingExtractorExceptionText() = runBlocking {
+        val tls = object : ExtractorApi() {
+            override val mainUrl = "https://playmogo.com"
+            override val name = "DGHG"
+            override val requiresReferer = true
+            override suspend fun getUrl(
+                url: String,
+                referer: String?,
+                subtitleCallback: (SubtitleFile) -> Unit,
+                callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit,
+            ) {
+                throw SSLHandshakeException("certificate detail and token=private-value")
+            }
+        }
+        val result = AniWaveStreamPlayback(listOf(tls))
+            .resolve(episode.copy(servers = listOf(episode.servers[1])))
+
+        assertEquals(AniWaveProblem.TLS, result.failures.single().problem)
+        assertTrue(result.failures.single().message.contains("playmogo.com"))
+        assertTrue(!result.failures.single().message.contains("private-value"))
+    }
+
+    @Test
     fun allAdvertisedServersProduceDirectHlsAndSubtitleFixtures() = runBlocking {
         val calls = mutableListOf<String>()
         val ntww = object : ExtractorApi() {
@@ -33,7 +90,7 @@ class AniWaveStreamPlaybackTest {
             override val requiresReferer = true
             override suspend fun getUrl(
                 url: String,
-                from: String?,
+                referer: String?,
                 subtitleCallback: (SubtitleFile) -> Unit,
                 callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit,
             ) {
@@ -47,13 +104,13 @@ class AniWaveStreamPlaybackTest {
             override val requiresReferer = true
             override suspend fun getUrl(
                 url: String,
-                from: String?,
+                referer: String?,
                 subtitleCallback: (SubtitleFile) -> Unit,
                 callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit,
             ) {
                 calls += url
                 callback(newExtractorLink(name, name, "https://cdn.test/video.mp4", ExtractorLinkType.VIDEO) {
-                    referer = "http://invalid.test/frame"
+                    this.referer = "http://invalid.test/frame"
                     headers = mapOf("X-Fixture" to "direct")
                 })
                 callback(newExtractorLink(name, name, "https://cdn.test/ignored.mpd", ExtractorLinkType.DASH))
@@ -67,13 +124,13 @@ class AniWaveStreamPlaybackTest {
             override val requiresReferer = true
             override suspend fun getUrl(
                 url: String,
-                from: String?,
+                referer: String?,
                 subtitleCallback: (SubtitleFile) -> Unit,
                 callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit,
             ) {
                 calls += url
                 callback(newExtractorLink(name, name, "https://cdn.test/mfw.m3u8", ExtractorLinkType.M3U8) {
-                    referer = "https://mfw09.org/"
+                    this.referer = "https://mfw09.org/"
                 })
                 subtitleCallback(newSubtitleFile("English", "https://cdn.test/english.vtt") {
                     headers = mapOf("X-Fixture" to "captions")
@@ -116,7 +173,7 @@ class AniWaveStreamPlaybackTest {
                 override val requiresReferer = true
                 override suspend fun getUrl(
                     url: String,
-                    from: String?,
+                    referer: String?,
                     subtitleCallback: (SubtitleFile) -> Unit,
                     callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit,
                 ) {
@@ -129,7 +186,7 @@ class AniWaveStreamPlaybackTest {
                 override val requiresReferer = true
                 override suspend fun getUrl(
                     url: String,
-                    from: String?,
+                    referer: String?,
                     subtitleCallback: (SubtitleFile) -> Unit,
                     callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit,
                 ) {
@@ -143,7 +200,7 @@ class AniWaveStreamPlaybackTest {
                 override val requiresReferer = true
                 override suspend fun getUrl(
                     url: String,
-                    from: String?,
+                    referer: String?,
                     subtitleCallback: (SubtitleFile) -> Unit,
                     callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit,
                 ) {
@@ -195,6 +252,125 @@ class AniWaveStreamPlaybackTest {
                     "https://mfw09.org/e/ghi",
                 ),
                 calls,
+            )
+        } finally {
+            apis.forEach(extractorApis::remove)
+        }
+    }
+
+    @Test
+    fun editionBookmarksResolveTheirNativeStreamServersBeforeCrossCatalogFallback() = runBlocking {
+        val playerCalls = mutableListOf<String>()
+        val watchRequests = mutableListOf<String>()
+        var crossCatalogRequests = 0
+
+        fun player(
+            origin: String,
+            playerName: String,
+            mediaUrl: String,
+            type: ExtractorLinkType,
+        ): ExtractorApi = object : ExtractorApi() {
+            override val mainUrl = origin
+            override val name = playerName
+            override val requiresReferer = true
+            override suspend fun getUrl(
+                url: String,
+                referer: String?,
+                subtitleCallback: (SubtitleFile) -> Unit,
+                callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit,
+            ) {
+                playerCalls += url
+                callback(newExtractorLink(name, name, mediaUrl, type))
+            }
+        }
+
+        val apis = listOf(
+            player(
+                "https://playmogo.com",
+                "DGHG",
+                "https://cdn.test/native-sub.mp4",
+                ExtractorLinkType.VIDEO,
+            ),
+            player(
+                "https://mfw09.org",
+                "MGCLD",
+                "https://cdn.test/native-dub.m3u8",
+                ExtractorLinkType.M3U8,
+            ),
+        )
+        val watchPage = """
+            <div id="watch-page" data-id="7" data-slug="example-7">
+              <div id="w-info"><h1 class="title d-title">Example</h1>
+                <div class="bmeta"><div class="meta"><div>Type: <span>TV</span></div></div></div>
+              </div>
+              <div id="w-episodes"><a href="/watch/example-7/ep-1" data-num="1">1</a></div>
+              <div id="w-servers">
+                <li data-url="https://playmogo.com/e/native-sub" data-type="sub">DGHG</li>
+                <li data-url="https://mfw09.org/e/native-dub" data-type="dub">MGCLD</li>
+              </div>
+            </div>
+        """.trimIndent()
+        data class EditionCase(
+            val edition: String,
+            val status: DubStatus,
+            val frame: String,
+            val mediaUrl: String,
+            val mediaType: ExtractorLinkType,
+        )
+        val cases = listOf(
+            EditionCase(
+                "sub",
+                DubStatus.Subbed,
+                "https://playmogo.com/e/native-sub",
+                "https://cdn.test/native-sub.mp4",
+                ExtractorLinkType.VIDEO,
+            ),
+            EditionCase(
+                "dub",
+                DubStatus.Dubbed,
+                "https://mfw09.org/e/native-dub",
+                "https://cdn.test/native-dub.m3u8",
+                ExtractorLinkType.M3U8,
+            ),
+        )
+
+        extractorApis.addAll(apis)
+        try {
+            val provider = AniWaveProvider(
+                get = { url ->
+                    watchRequests += url
+                    watchPage
+                },
+                postJson = { _, _ ->
+                    crossCatalogRequests++
+                    error("Native stream edition playback must not require an AniWave.cx match")
+                },
+            )
+
+            for (case in cases) {
+                val loaded = provider.load("https://aniwaves.stream/watch/example-7#${case.edition}") as AnimeLoadResponse
+                val episode = loaded.episodes.getValue(case.status).single()
+                assertEquals("https://aniwaves.stream/watch/example-7/ep-1#${case.edition}", episode.data)
+
+                val links = mutableListOf<com.lagradost.cloudstream3.utils.ExtractorLink>()
+                assertTrue(provider.loadLinks(episode.data, false, {}, links::add))
+                assertEquals(case.mediaUrl, links.single().url)
+                assertEquals(case.mediaType, links.single().type)
+                assertEquals(case.frame, playerCalls.last())
+            }
+
+            assertTrue(watchRequests.all { it.startsWith("https://aniwaves.stream/") })
+            // Native playback must not require the cross-catalog player. The
+            // first title load may make one optional metadata lookup; the
+            // short-lived negative cache prevents the second edition from
+            // repeating it.
+            assertEquals(1, crossCatalogRequests)
+            assertEquals(
+                listOf(
+                    "https://playmogo.com/e/native-sub",
+                    "https://mfw09.org/e/native-dub",
+                ),
+                playerCalls,
             )
         } finally {
             apis.forEach(extractorApis::remove)

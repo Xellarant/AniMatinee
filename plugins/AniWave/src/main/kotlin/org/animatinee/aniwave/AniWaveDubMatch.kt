@@ -24,7 +24,7 @@ internal class AniWaveDubMatch(
     private data class KnownSeason(val id: Int, val watch: String, val premiereYear: Int? = null)
     private val matches = LinkedHashMap<Identity, Cached>(16, 0.75f, true)
 
-    suspend fun catalogTitle(title: String, year: Int, format: String): AniWaveCxDetail? {
+    suspend fun catalogTitle(title: String, year: Int?, format: String): AniWaveCxDetail? {
         val label = titleLabel(title)?.takeIf { it.dubbed == null } ?: return null
         val known = knownCatalog.filter { sameSeries(label.title, year, it, format) }.distinctBy { it.id }.singleOrNull()
         if (known != null) {
@@ -112,7 +112,7 @@ internal class AniWaveDubMatch(
             if (premiere != null && !premiere.startsWith("$premiereYear-")) return null
             if (declaredYear == null && premiere != null) return record.copy(year = premiereYear)
         }
-        return record.takeIf { declaredYear == year }
+        return record.takeIf { year == null || declaredYear == year }
     }
 
     fun episode(
@@ -228,7 +228,7 @@ internal class AniWaveDubMatch(
     }
 
     private fun sameSeries(title: String, year: Int?, card: AniWaveCxCard, format: String = "TV"): Boolean {
-        if (card.id <= 0 || card.format != format || (card.year != null && card.year != year) ||
+        if (card.id <= 0 || card.format != format || (year != null && card.year != null && card.year != year) ||
             audioEdition.containsMatchIn(card.title)
         ) return false
         val wanted = key(title)

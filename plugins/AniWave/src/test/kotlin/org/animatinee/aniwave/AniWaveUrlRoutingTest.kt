@@ -5,6 +5,11 @@ import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.DubStatus
 import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.utils.ExtractorApi
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.extractorApis
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -108,7 +113,7 @@ class AniWaveUrlRoutingTest {
         })
         val detail = provider.load("$streamUrl#dub") as AnimeLoadResponse
         val episode = detail.episodes.values.flatten().first()
-        assertTrue(episode.data.startsWith("https://aniwave.cx/watch/"))
+        assertEquals("$streamUrl/ep-1#dub", episode.data)
         val links = mutableListOf<ExtractorLink>()
         assertTrue(provider.loadLinks(episode.data, false, {}, links::add))
         assertTrue(links.single().name.contains("English dub"))
@@ -143,9 +148,14 @@ class AniWaveUrlRoutingTest {
         assertNull(catalog.detail(requireNotNull(streamWatch("$streamUrl/ep-2"))))
         assertEquals(listOf(streamUrl, "$streamUrl/ep-2"), requests)
 
+        val undated = AniWaveStreamCatalog { publicTitle(premiered = "?", aired = "?") }
+            .detail(requireNotNull(streamWatch(streamUrl)))
+        assertEquals("Example", undated?.title)
+        assertNull(undated?.year)
+
         for (html in listOf(
             publicTitle(id = 77), publicTitle(slug = "another-900"),
-            publicTitle(premiered = "Winter 2025"), publicTitle(premiered = "?", aired = "?"),
+            publicTitle(premiered = "Winter 2025"),
             publicTitle().replace("<span>TV</span>", "<span>Unknown</span>"), "<html>Unavailable</html>",
         )) {
             assertNull(AniWaveStreamCatalog { html }.detail(requireNotNull(streamWatch(streamUrl))))
@@ -165,8 +175,8 @@ class AniWaveUrlRoutingTest {
         assertEquals(2024, detail.year)
         val episodes = detail.episodes.getValue(DubStatus.None)
         assertEquals(listOf(1, 2), episodes.map { it.episode })
-        assertEquals("$cxUrl#all|Example", episodes.first().data)
-        assertTrue(episodes.all { it.data.startsWith("https://aniwave.cx/") })
+        assertEquals("$streamUrl/ep-1", episodes.first().data)
+        assertTrue(episodes.all { it.data.startsWith("https://aniwaves.stream/") })
     }
 
     @Test fun savedStreamEpisodesResolveTheVerifiedIdNumberAndRequestedAudio() = runBlocking<Unit> {
@@ -185,16 +195,18 @@ class AniWaveUrlRoutingTest {
         assertFalse(provider.loadLinks("$streamUrl/ep-2", true, {}, {}))
     }
 
-    @Test fun streamUrlsNeverGuessFromSimilarTitlesLocalIdsOrUnverifiedYears() {
+    @Test fun streamUrlsNeverGuessFromSimilarTitlesLocalIdsOrUnverifiedYears() = runBlocking<Unit> {
         val candidates = listOf(
             cxCard(title = "Example Season 2"), cxCard(year = 2025), cxCard(format = "MOVIE"),
             cxCard() + "," + cxCard(id = 78),
         )
         for (candidate in candidates) {
-            assertThrows(ErrorLoadingException::class.java) { runBlocking { provider(candidates = candidate).load(streamUrl) } }
+            val detail = provider(candidates = candidate).load(streamUrl) as AnimeLoadResponse
+            assertEquals(listOf(1, 2), detail.episodes.values.flatten().map { it.episode })
         }
         for (detail in listOf(cxDetail(id = 78), cxDetail(year = 2025))) {
-            assertThrows(ErrorLoadingException::class.java) { runBlocking { provider(detail = detail).load(streamUrl) } }
+            val loaded = provider(detail = detail).load(streamUrl) as AnimeLoadResponse
+            assertEquals(listOf(1, 2), loaded.episodes.values.flatten().map { it.episode })
         }
         assertThrows(ErrorLoadingException::class.java) {
             runBlocking { provider().loadLinks("$streamUrl/ep-3", false, {}, {}) }
@@ -204,10 +216,94 @@ class AniWaveUrlRoutingTest {
         }
     }
 
+    @Test fun cxPlaybackUsesAnExactCrossCatalogMatchWithoutReusingNumericIds() = runBlocking<Unit> {
+        val info = """{"status":"success","data":{"id":77,"title":{"english":"Example"},
+            "year":2024,"format":"TV","episodes":[]}}"""
+        val playerCalls = mutableListOf<String>()
+        val player = object : ExtractorApi() {
+            override val mainUrl = "https://playmogo.com"
+            override val name = "DGHG"
+            override val requiresReferer = true
+            override suspend fun getUrl(
+                url: String,
+                referer: String?,
+                subtitleCallback: (SubtitleFile) -> Unit,
+                callback: (ExtractorLink) -> Unit,
+            ) {
+                playerCalls += url
+                callback(newExtractorLink(name, name, "https://cdn.test/fallback.m3u8", ExtractorLinkType.M3U8))
+            }
+        }
+        extractorApis += player
+        try {
+            fun streamSearch(title: String, type: String) = """
+                <div id="list-items"><div class="item">
+                  <a href="/watch/example-900"><div class="meta"><div class="right">$type</div></div></a>
+                  <div class="info"><a class="name d-title" href="/watch/example-900">$title</a></div>
+                </div></div>
+            """.trimIndent()
+
+            fun streamDetail(type: String, year: Int?) = """
+                <div id="watch-page" data-id="900" data-slug="example-900">
+                  <div id="w-info"><h1 class="title d-title">Example</h1>
+                    <div class="bmeta"><div class="meta"><div>Type: <span>$type</span></div>
+                      ${year?.let { "<div>Premiered: <span>$it</span></div>" }.orEmpty()}
+                    </div></div>
+                  </div>
+                  <div id="w-episodes"><a href="/watch/example-900/ep-1" data-num="1">1</a></div>
+                  <div id="w-servers"><li data-url="https://playmogo.com/e/fallback" data-type="sub">DGHG</li></div>
+                </div>
+            """.trimIndent()
+
+            fun provider(candidateTitle: String, type: String = "TV", year: Int? = 2024) =
+                AniWaveProvider(
+                    get = { url ->
+                        when (url) {
+                            "https://aniwave.cx/api-proxy/info/77?source=anilist" -> info
+                            "https://aniwaves.stream/search?keyword=Example" -> streamSearch(candidateTitle, type)
+                            "https://aniwaves.stream/watch/example-900" -> streamDetail(type, year)
+                            else -> error("Unexpected fallback request: $url")
+                        }
+                    },
+                    postJson = { _, _ -> error("Cross-catalog fallback must not search AniWave.cx") },
+                    resolveCx = { _, _, _, _, _ -> error("AniWave.cx playback is unavailable") },
+                )
+
+            val links = mutableListOf<ExtractorLink>()
+            assertTrue(provider("Example").loadLinks(cxUrl, false, {}, links::add))
+            assertEquals(listOf("https://cdn.test/fallback.m3u8"), links.map { it.url })
+            assertEquals(listOf("https://playmogo.com/e/fallback"), playerCalls)
+
+            assertThrows(ErrorLoadingException::class.java) {
+                runBlocking {
+                    provider("Example Season 2").loadLinks(cxUrl, false, {}, {})
+                }
+            }
+            assertThrows(ErrorLoadingException::class.java) {
+                runBlocking {
+                    provider("Example", type = "Movie").loadLinks(cxUrl, false, {}, {})
+                }
+            }
+            assertThrows(ErrorLoadingException::class.java) {
+                runBlocking {
+                    provider("Example", year = 2025).loadLinks(cxUrl, false, {}, {})
+                }
+            }
+
+            // A missing year is accepted when the catalogs agree on title and
+            // format; the stream site does not publish a year for every title.
+            val undated = mutableListOf<ExtractorLink>()
+            assertTrue(provider("Example", year = null).loadLinks(cxUrl, false, {}, undated::add))
+            assertEquals(listOf("https://cdn.test/fallback.m3u8"), undated.map { it.url })
+        } finally {
+            extractorApis.remove(player)
+        }
+    }
+
     @Test fun sourceNumberingDoesNotTurnRecapsOrAmbiguousEpisodesIntoMatches() = runBlocking<Unit> {
         val detail = provider(detail = cxDetail().replace("\"First\"", "\"Recap\""))
             .load(streamUrl) as AnimeLoadResponse
-        assertEquals(listOf(2), detail.episodes.values.flatten().map { it.episode })
+        assertEquals(listOf(1, 2), detail.episodes.values.flatten().map { it.episode })
         assertThrows(ErrorLoadingException::class.java) {
             runBlocking { provider(detail = cxDetail().replace("\"Second\"", "\"Special\""))
                 .loadLinks("$streamUrl/ep-2", false, {}, {}) }

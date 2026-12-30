@@ -12,12 +12,13 @@ internal enum class AniWaveKind { ANIME, MOVIE, OVA }
 
 internal enum class AniWaveShelf(
     val label: String,
-    private val path: String,
+    private val path: String?,
     private val query: String = "",
     private val genre: String? = null,
+    val streamPath: String? = null,
 ) {
-    LATEST("Recently Updated", "/series/", "status=&type=&order=update"),
-    POPULAR("Popular", "/series/", "status=&type=&order=popular"),
+    LATEST("Recently Updated", "/series/", "status=&type=&order=update", streamPath = "/browse/new"),
+    POPULAR("Popular", "/series/", "status=&type=&order=popular", streamPath = "/browse/popular"),
     ACTION("Action", "/genres/action/", genre = "action"),
     COMEDY("Comedy", "/genres/comedy/", genre = "comedy"),
     FANTASY("Fantasy", "/genres/fantasy/", genre = "fantasy"),
@@ -26,11 +27,16 @@ internal enum class AniWaveShelf(
     ECCHI("Ecchi", "/series/", "status=&type=&order=update", genre = "ecchi"),
     EROTICA("Erotica", "/series/", "status=&type=&order=update", genre = "erotica"),
     SCI_FI("Sci-Fi", "/genres/sci-fi/", genre = "sci-fi"),
-    MOVIES("Movies", "/series/", "status=&type=movie&order=update"),
+    MOVIES("Movies", "/series/", "status=&type=movie&order=update", streamPath = "/browse/movies"),
+    TV("TV Series", null, streamPath = "/browse/tv"),
+    OVAS("OVAs", null, streamPath = "/browse/ovas"),
+    ONAS("ONAs", null, streamPath = "/browse/onas"),
+    SPECIALS("Specials", null, streamPath = "/browse/specials"),
     DUBBED("English Dubbed (playback unverified)", "/", "s=Dub");
 
     // Keep the existing archive request usable after an extension update.
     val data: String get() = if (this == LATEST) "catalog" else name
+    val genreSlug: String? get() = genre
 
     companion object {
         private val GENRE_QUERY = Regex("""(?i)^genre\s*:\s*(.+)$""")
@@ -61,6 +67,7 @@ internal enum class AniWaveShelf(
     }
 
     fun path(page: Int): String {
+        val sourcePath = path ?: return ""
         if (path == "/series/") {
             val pageParam = if (page == 1) "" else "page=$page&"
             // The search form submits genre[], and the publisher's Next link indexes it as genre[0].
@@ -69,9 +76,9 @@ internal enum class AniWaveShelf(
                 page == 1 -> "genre%5B%5D=$genre&"
                 else -> "genre%5B0%5D=$genre&"
             }
-            return "$path?$pageParam$genreParam$query"
+            return "$sourcePath?$pageParam$genreParam$query"
         }
-        val pagePath = if (page == 1) path else "${path}page/$page/"
+        val pagePath = if (page == 1) sourcePath else "${sourcePath}page/$page/"
         return if (query.isEmpty()) pagePath else "$pagePath?$query"
     }
 }
@@ -109,7 +116,10 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
 
     suspend fun home(page: Int, shelf: AniWaveShelf = AniWaveShelf.LATEST): AniWavePage {
         if (page < 1) return AniWavePage(emptyList(), false)
-        val result = listing(base + shelf.path(page), URI(base + shelf.path(page + 1)))
+        val sourcePath = shelf.path(page)
+        if (sourcePath.isEmpty()) return AniWavePage(emptyList(), false)
+        val nextPath = shelf.path(page + 1)
+        val result = listing(base + sourcePath, nextPath.takeIf(String::isNotEmpty)?.let { URI(base + it) })
         // The source's Dub search can also match words in a title or description.
         return if (shelf == AniWaveShelf.DUBBED) {
             result.copy(cards = result.cards.filter { it.dubbed == true })
@@ -225,11 +235,18 @@ internal class AniWaveCatalog(baseUrl: String, private val get: suspend (String)
         }
     }
 
-    private fun kind(label: String?): AniWaveKind? = when (label?.trim()) {
-        "Anime" -> AniWaveKind.ANIME
-        "Movie" -> AniWaveKind.MOVIE
-        "Special", "OVA" -> AniWaveKind.OVA
-        else -> null
+    private fun kind(label: String?): AniWaveKind? {
+        val kind = label?.trim()?.lowercase()?.substringBefore('|')?.trim() ?: return null
+        return when {
+            kind == "tv special" || kind.startsWith("tv special ") ||
+                kind == "special" || kind.startsWith("special ") ||
+                kind == "ova" || kind.startsWith("ova ") ||
+                kind == "ona" || kind.startsWith("ona ") -> AniWaveKind.OVA
+            kind == "anime" || kind.startsWith("anime ") ||
+                kind == "tv" || kind.startsWith("tv ") -> AniWaveKind.ANIME
+            kind == "movie" || kind.startsWith("movie ") -> AniWaveKind.MOVIE
+            else -> null
+        }
     }
 
     private fun dubStatus(label: String?, fallback: Boolean? = null): Boolean? {

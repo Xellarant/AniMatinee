@@ -227,6 +227,19 @@ class AniWaveCatalogTest {
     }
 
     @Test
+    fun tvSpecialLabelsAreClassifiedAsOvas() = runBlocking {
+        val page = AniWaveCatalog(base) {
+            listing(card("/series/tv-special/", "TV Special", "TV Special | Bonus"))
+        }.home(1)
+        assertEquals(AniWaveKind.OVA, page.cards.single().kind)
+
+        val detail = requireNotNull(AniWaveCatalog(base) {
+            redesignedDetails("TV Special", "24 min.", redesignedEpisode("/special-1/", "1", "Special 1"))
+        }.detail("$base/series/special/"))
+        assertEquals(AniWaveKind.OVA, detail.card.kind)
+    }
+
+    @Test
     fun detailPreservesPreviewsSourceOrderAndFractionalSpecials() = runBlocking {
         val last = episode("/sample-3-english-dubbed/", "3", "Sample Episode 3 English Dubbed")
         val fractional = episode("/sample-2.5-english-subbed/", "2.5", "Sample Episode 2.5 English Subbed")

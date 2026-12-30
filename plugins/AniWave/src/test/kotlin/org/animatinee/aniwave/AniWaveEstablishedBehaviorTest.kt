@@ -48,6 +48,11 @@ class AniWaveEstablishedBehaviorTest {
                 genreUrl("ecchi", 2) -> genrePage("ecchi", 2)
                 genreUrl("erotica", 1) -> genrePage("erotica", 1)
                 genreUrl("erotica", 2) -> genrePage("erotica", 2)
+                "https://aniwaves.stream/genre/ecchi",
+                "https://aniwaves.stream/genre/ecchi?page=2",
+                "https://aniwaves.stream/genre/erotica",
+                "https://aniwaves.stream/genre/erotica?page=2",
+                -> """<div id="list-items"></div>"""
                 else -> throw AssertionError("Unexpected home request")
             }
         }, { _, _ -> throw AssertionError("Home browsing must not perform a search") })

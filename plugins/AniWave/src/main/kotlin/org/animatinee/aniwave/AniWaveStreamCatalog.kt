@@ -25,7 +25,7 @@ internal fun streamWatch(value: String): AniWaveStreamWatch? {
 
 internal data class AniWaveStreamTitle(
     val title: String,
-    val year: Int,
+    val year: Int?,
     val format: String,
     val episodes: Set<Int>,
 )
@@ -56,6 +56,7 @@ internal data class AniWaveStreamDetail(
     val year: Int?,
     val tags: List<String>,
     val episodes: List<AniWaveStreamEpisode>,
+    val durationMinutes: Int? = null,
 )
 
 internal fun streamEpisodeBookmark(url: String, edition: String): String =
@@ -68,28 +69,58 @@ internal fun streamEpisodeBookmark(url: String, edition: String): String =
 /** Reads the public title metadata only. Embedded players and scripts are not requested. */
 internal class AniWaveStreamCatalog(private val get: suspend (String) -> String) {
     suspend fun home(page: Int): Pair<List<AniWaveStreamCard>, Boolean> =
-        listing(if (page <= 1) "https://aniwaves.stream/home" else "https://aniwaves.stream/home?page=$page")
+        route("/home", page)
+
+    suspend fun browse(path: String, page: Int): Pair<List<AniWaveStreamCard>, Boolean> =
+        route(path, page)
+
+    suspend fun genre(page: Int, slug: String): Pair<List<AniWaveStreamCard>, Boolean> {
+        if (!GENRE_SLUG.matches(slug)) return emptyList<AniWaveStreamCard>() to false
+        return route("/genre/$slug", page)
+    }
 
     suspend fun search(query: String): List<AniWaveStreamCard> {
         val term = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
         return listing("https://aniwaves.stream/search?keyword=$term").first
     }
 
-    private suspend fun listing(url: String): Pair<List<AniWaveStreamCard>, Boolean> {
+    private suspend fun route(path: String, page: Int): Pair<List<AniWaveStreamCard>, Boolean> {
+        if (page < 1 || !ROUTE_PATH.matches(path)) return emptyList<AniWaveStreamCard>() to false
+        val suffix = if (page == 1) "" else "?page=$page"
+        return listing("https://aniwaves.stream$path$suffix", page)
+    }
+
+    private suspend fun listing(url: String, page: Int = 1): Pair<List<AniWaveStreamCard>, Boolean> {
         val doc = Jsoup.parse(get(url), url)
         val list = doc.select("#list-items .item")
         val cards = list.mapNotNull { item ->
             val link = item.selectFirst("a[href]") ?: return@mapNotNull null
-            val href = absolute(link, url) ?: return@mapNotNull null
-            val title = item.selectFirst(".name, .d-title, .title")?.text()?.trim()
+            val href = absolute(link, url)?.let(::streamWatch)?.url ?: return@mapNotNull null
+            val title = item.selectFirst(".name, .d-title, .title, h2, h3")?.text()?.trim()
+                ?.ifBlank { link.attr("title").trim() }
                 ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val kind = streamKind(item.selectFirst(".meta .right, .type")?.text()) ?: return@mapNotNull null
-            val poster: String? = item.selectFirst("img[src]")?.let { image: Element ->
-                absoluteAttr(image, "src", url)
+            val poster: String? = item.selectFirst("img[src], img[data-src], img[data-original], img[data-lazy-src]")?.let { image: Element ->
+                imageUrl(image, url)
             }
             AniWaveStreamCard(title, href, poster, kind)
         }.distinctBy { it.url }
-        val next = doc.selectFirst("a[rel=next], .pagination a.next[href]") != null
+        val next = doc.select("a[rel=next], .pagination a.next[href], .pagination a.page-link[href]")
+            .any { link ->
+                if (link.attr("rel").equals("next", ignoreCase = true) || link.hasClass("next")) {
+                    true
+                } else {
+                    val href = absolute(link, url) ?: return@any false
+                    val nextPage = try {
+                        URI(href).rawQuery?.let { query ->
+                            Regex("""(?:^|&)page=([1-9][0-9]*)(?:&|$)""").find(query)?.groupValues?.get(1)?.toIntOrNull()
+                        }
+                    } catch (_: URISyntaxException) {
+                        null
+                    }
+                    nextPage != null && nextPage > page
+                }
+            }
         return cards to next
     }
 
@@ -101,7 +132,7 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
         root.attr("data-ep").toIntOrNull()?.let { pageNumber ->
             if (watch.number != null && pageNumber != watch.number) return null
         }
-        val title = root.selectFirst("#w-info h1.title, #w-info .d-title")?.text()?.trim()
+        val title = root.selectFirst("#w-info h1.title, #w-info .d-title, #w-info .title")?.text()?.trim()
             ?.takeIf { it.isNotBlank() } ?: return null
         val fields = root.select("#w-info .bmeta .meta > div").mapNotNull { field ->
             val key = field.ownText().trim().removeSuffix(":")
@@ -131,8 +162,9 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
             AniWaveStreamEpisode(episodeUrl, number, row.text().trim().takeIf { it.isNotBlank() }, servers)
         }.distinctBy { it.url }.sortedBy { it.number }
         val format = streamKind(fields["Type"]) ?: return null
-        val poster: String? = root.selectFirst("#w-info img[src]")?.let { image: Element ->
-            absoluteAttr(image, "src", watch.url)
+        val poster: String? = root.selectFirst("#w-info img[src], #w-info img[data-src], #w-info img[data-original], #w-info img[data-lazy-src]")
+            ?.let { image: Element ->
+                imageUrl(image, watch.url)
         }
         return AniWaveStreamDetail(
             AniWaveStreamCard(
@@ -144,6 +176,7 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
             listOf(fields["Premiered"], fields["Date aired"]).firstNotNullOfOrNull { YEAR.find(it.orEmpty())?.value?.toIntOrNull() },
             root.select("#w-info .genres a, #w-info .genre a").eachText(),
             episodes,
+            durationMinutes = fields["Duration"]?.let(::durationMinutes),
         )
     }
 
@@ -156,24 +189,17 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
             if (watch.number != null && pageNumber != watch.number) return null
         }
         val info = root.select("#w-info .binfo .info").singleOrNull() ?: return null
-        val title = info.select("h1.title").singleOrNull()?.text()?.takeIf { it.isNotBlank() } ?: return null
+        val title = info.select("h1.title, .title").firstOrNull()?.text()?.takeIf { it.isNotBlank() } ?: return null
         val fields = info.select(".bmeta > .meta > div").mapNotNull { field ->
             val label = field.ownText().trim().removeSuffix(":")
             val value = field.selectFirst("span")?.text() ?: return@mapNotNull null
             label to value
         }.toMap()
-        val format = when (fields["Type"]) {
-            "TV" -> "TV"
-            "Movie" -> "MOVIE"
-            "OVA" -> "OVA"
-            "ONA" -> "ONA"
-            "Special", "TV Special" -> "SPECIAL"
-            else -> return null
-        }
+        val format = streamFormat(fields["Type"]) ?: return null
         val premiered = fields["Premiered"]?.let { YEAR.find(it)?.value?.toIntOrNull() }
         val aired = fields["Date aired"]?.let { YEAR.find(it)?.value?.toIntOrNull() }
         if (premiered != null && aired != null && premiered != aired) return null
-        val year = premiered ?: aired ?: return null
+        val year = premiered ?: aired
         val episodes = root.select("#w-episodes .episodes a[href][data-num]").mapNotNull { row ->
             val number = row.attr("data-num").toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
             // Validate the original URI: Jsoup's absUrl can discard credentials.
@@ -189,15 +215,45 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
 
     private companion object {
         val YEAR = Regex("""\b(?:19|20)\d{2}\b""")
+        val GENRE_SLUG = Regex("""[a-z0-9]+(?:-[a-z0-9]+)*""")
+        val ROUTE_PATH = Regex("""/(?:home|browse/(?:new|popular|movies|tv|ovas|onas|specials)|genre/[a-z0-9]+(?:-[a-z0-9]+)*)""")
+        val HOURS = Regex("""(\d+)\s*(?:hr|hrs|hour|hours|h)\b""", RegexOption.IGNORE_CASE)
+        val MINUTES = Regex("""(\d+)\s*(?:min|mins|minute|minutes|m)\b""", RegexOption.IGNORE_CASE)
 
         fun episodePageUrl(watch: AniWaveStreamWatch): String =
             watch.number?.let { "${watch.url}/ep-$it" } ?: watch.url
 
-        fun streamKind(value: String?): AniWaveKind? = when (value?.trim()?.lowercase()) {
-            "tv" -> AniWaveKind.ANIME
-            "movie" -> AniWaveKind.MOVIE
-            "tv special", "special", "ova", "ona" -> AniWaveKind.OVA
-            else -> null
+        fun streamKind(value: String?): AniWaveKind? {
+            val kind = value?.trim()?.lowercase()?.substringBefore('|')?.trim() ?: return null
+            return when {
+                kind == "tv special" || kind.startsWith("tv special ") ||
+                    kind == "special" || kind.startsWith("special ") ||
+                    kind == "ova" || kind.startsWith("ova ") ||
+                    kind == "ona" || kind.startsWith("ona ") -> AniWaveKind.OVA
+                kind == "tv" || kind.startsWith("tv ") -> AniWaveKind.ANIME
+                kind == "movie" || kind.startsWith("movie ") -> AniWaveKind.MOVIE
+                else -> null
+            }
+        }
+
+        fun streamFormat(value: String?): String? {
+            val kind = value?.trim()?.lowercase()?.substringBefore('|')?.trim() ?: return null
+            return when {
+                kind == "tv" -> "TV"
+                kind.startsWith("tv ") && !kind.startsWith("tv special") -> "TV"
+                kind == "movie" || kind.startsWith("movie ") -> "MOVIE"
+                kind == "ova" || kind.startsWith("ova ") -> "OVA"
+                kind == "ona" || kind.startsWith("ona ") -> "ONA"
+                kind == "special" || kind.startsWith("special ") ||
+                    kind == "tv special" || kind.startsWith("tv special ") -> "SPECIAL"
+                else -> null
+            }
+        }
+
+        fun durationMinutes(value: String): Int? {
+            val hours = HOURS.find(value)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val minutes = MINUTES.find(value)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            return (hours * 60 + minutes).takeIf { it > 0 }
         }
 
         fun safeUrl(value: String, base: String): String? = try {
@@ -214,5 +270,10 @@ internal class AniWaveStreamCatalog(private val get: suspend (String) -> String)
 
         fun absoluteAttr(element: Element, attribute: String, base: String): String? =
             safeUrl(element.attr(attribute), base)
+
+        fun imageUrl(element: Element, base: String): String? =
+            listOf("src", "data-src", "data-original", "data-lazy-src")
+                .firstNotNullOfOrNull { attribute -> element.attr(attribute).takeIf(String::isNotBlank) }
+                ?.let { safeUrl(it, base) }
     }
 }
