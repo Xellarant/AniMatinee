@@ -24,7 +24,7 @@ class HealthTests(unittest.TestCase):
 
     def report(self, module, rows):
         path = self.reports / f"health-{module}"
-        path.mkdir(parents=True)
+        path.mkdir(parents=True, exist_ok=True)
         (path / "report.json").write_text(json.dumps(rows), encoding="utf-8")
 
     def run_report(self):
