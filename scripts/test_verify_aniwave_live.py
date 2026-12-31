@@ -14,10 +14,12 @@ BASELINE = {
         "fullClearingHasItsTitleDescription", "ecchiShelfReturnsTitles",
         "eroticaShelfReturnsTitles", "genreFiltersReturnDifferentLists",
         "homeWidgetsReturnTitledItems", "aniListIdSearchFindsDeathNote",
+        "ghostEpisodeOneDubListingHonorsLiveAudioFlag", "dubShelfExcludesExplicitZeroDubCounts",
     },
     "AniWaveLivePlaybackTest": {
         "bookmarkReachesMediaAndCaptions[stream title / One Piece 1 sub]",
         "bookmarkReachesMediaAndCaptions[stream episode / One Piece 2 dub]",
+        "bookmarkReachesMediaAndCaptions[stream native / One Piece 1 all servers]",
         "bookmarkReachesMediaAndCaptions[bz alias / One Piece 2 sub]",
         "bookmarkReachesMediaAndCaptions[classic / Death Note 1 sub]",
         "bookmarkReachesMediaAndCaptions[season / Solo Leveling 2 episode 1 dub]",
@@ -87,6 +89,38 @@ class VerifyAniWaveLiveTest(unittest.TestCase):
         self.change(remove_widget)
         with self.assertRaisesRegex(ValueError, "Missing or duplicated required cases"):
             verify(self.directory)
+
+    def test_incomplete_dub_availability_coverage_is_rejected(self):
+        # Older 14- and 15-case runs can have internally consistent green counters.
+        episode = "ghostEpisodeOneDubListingHonorsLiveAudioFlag"
+        shelf = "dubShelfExcludesExplicitZeroDubCounts"
+        original = self.path().read_bytes()
+        for missing in ({episode}, {shelf}, {episode, shelf}):
+            with self.subTest(missing=sorted(missing)):
+                root = ET.fromstring(original)
+                for case in root.findall("testcase"):
+                    if case.get("name") in missing:
+                        root.remove(case)
+                root.set("tests", str(len(root.findall("testcase"))))
+                ET.ElementTree(root).write(self.path())
+                with self.assertRaisesRegex(ValueError, "Missing or duplicated required cases"):
+                    verify(self.directory)
+
+    def test_optional_ghost_case_cannot_replace_the_all_servers_bookmark(self):
+        path = self.path("AniWaveLivePlaybackTest")
+        original = path.read_bytes()
+        target = "bookmarkReachesMediaAndCaptions[stream native / One Piece 1 all servers]"
+        extra = "bookmarkReachesMediaAndCaptions[catalog fallback / Ghost Meets Gal 1 dub]"
+        for include_extra in (False, True):
+            with self.subTest(include_extra=include_extra):
+                root = ET.fromstring(original)
+                root.remove(next(case for case in root if case.get("name") == target))
+                if include_extra:
+                    ET.SubElement(root, "testcase", name=extra)
+                root.set("tests", str(len(root.findall("testcase"))))
+                ET.ElementTree(root).write(path)
+                with self.assertRaisesRegex(ValueError, "Missing or duplicated required cases"):
+                    verify(self.directory)
 
     def test_failure_error_and_skip_elements_cannot_hide_behind_zero_counters(self):
         for kind in ("failure", "error", "skipped"):

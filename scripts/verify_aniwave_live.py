@@ -14,10 +14,12 @@ REQUIRED = {
         "aristocratSeasonThreeHasItsTitleDescription", "eroticaShelfReturnsTitles",
         "fullClearingHasItsTitleDescription", "genreFiltersReturnDifferentLists",
         "homeWidgetsReturnTitledItems", "aniListIdSearchFindsDeathNote",
+        "ghostEpisodeOneDubListingHonorsLiveAudioFlag", "dubShelfExcludesExplicitZeroDubCounts",
     },
     "AniWaveLivePlaybackTest": {
         "bookmarkReachesMediaAndCaptions[stream title / One Piece 1 sub]",
         "bookmarkReachesMediaAndCaptions[stream episode / One Piece 2 dub]",
+        "bookmarkReachesMediaAndCaptions[stream native / One Piece 1 all servers]",
         "bookmarkReachesMediaAndCaptions[bz alias / One Piece 2 sub]",
         "bookmarkReachesMediaAndCaptions[classic / Death Note 1 sub]",
         "bookmarkReachesMediaAndCaptions[season / Solo Leveling 2 episode 1 dub]",
