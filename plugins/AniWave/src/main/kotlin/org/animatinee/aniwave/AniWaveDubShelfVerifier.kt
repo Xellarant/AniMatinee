@@ -76,7 +76,8 @@ internal class AniWaveDubShelfVerifier(
                 } catch (error: AniWaveRequestException) {
                     if (error.failures.any { it.status == 403 || it.status == 429 || it.hint == AniWaveResponseHint.VERIFICATION }) {
                         synchronized(lock) {
-                            blockedUntil = aniWaveDeadline(clock(), (error.failure.retrySeconds ?: 60).coerceAtLeast(60))
+                            val retry = error.failures.mapNotNull { it.retrySeconds }.maxOrNull() ?: 60
+                            blockedUntil = aniWaveDeadline(clock(), retry.coerceAtLeast(60))
                             queue.clear()
                             pending.clear()
                         }

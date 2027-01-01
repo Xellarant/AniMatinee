@@ -121,6 +121,28 @@ class AniWaveDubShelfVerifierTest {
         } finally { verifier.close(); scope.cancel() }
     }
 
+    @Test fun longestServerRetryAfterIsNotShortenedByALaterFailure() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        var now = 0L
+        var calls = 0
+        val verifier = AniWaveDubShelfVerifier(scope, {
+            calls++
+            throw AniWaveRequestException(AniWaveFailure.at(AniWaveStage.METADATA, "https://graphql.anilist.co", AniWaveProblem.DNS),
+                listOf(AniWaveFailure.at(AniWaveStage.METADATA, "https://aniwave.bz", AniWaveProblem.HTTP, 429, retrySeconds = 3600)))
+        }, { now })
+        try {
+            verifier.offer(card(1))
+            now = 60_000
+            assertFalse(verifier.offer(card(2)))
+            now = 3_599_000
+            assertFalse(verifier.offer(card(2)))
+            assertEquals(1, calls)
+            now = 3_600_000
+            assertFalse(verifier.offer(card(2)))
+            assertEquals(2, calls)
+        } finally { verifier.close(); scope.cancel() }
+    }
+
     @Test fun timedOutWorkIsCancelledAndNeverAdvertised(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val cancelled = CompletableDeferred<Unit>()
