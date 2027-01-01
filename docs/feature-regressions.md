@@ -34,6 +34,8 @@ Run the shared contracts and AniWave journeys locally with Java/Android SDK prer
 
 Use `gradlew.bat` on Windows. No live-check environment flags are needed.
 
+Unknown dub counts must not advertise an unverified title or delay the home response. `AniWaveDubShelfVerifierTest`, `AniWaveDubShelfProbeTest` and `AniWaveUnknownDubShelfTest` protect background confirmation, later-episode dubs, rotating bounded samples, queue/cache limits, coalescing, expiry, verification-response backoff, cancellation/unload and refresh/pagination behavior. Existing shelf-to-playback fixtures explicitly declare their known positive dub counts; their navigation, audio, caption and header assertions remain intact.
+
 ## Verification
 
 All six focused checks passed: the shared contract for each of the three modules and the three AniWave journeys. A temporary local removal of the Erotica registration made the packaged contract fail with `AniWave lost or duplicated established shelf EROTICA (Erotica)`. The provider source was then restored byte-for-byte and all six checks passed again. The simulated removal is not part of the committed change.

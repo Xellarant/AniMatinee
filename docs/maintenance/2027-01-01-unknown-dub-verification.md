@@ -1,0 +1,9 @@
+# Unknown dub-count verification · 1 January 2027
+
+Unknown, null and malformed dub counts no longer advertise a title on English Dubbed without confirmation. Known positive counts still render immediately, and explicit zeros remain excluded. Unknown candidates are verified in the background and can appear on the next refresh from the existing cached widget pages.
+
+The extension owns and cancels the verification scope. One worker handles at most 12 pending titles, with an eight-second per-title deadline. It checks exact title metadata and at most three real aired episode records for an explicit positive dub flag. Samples rotate on subsequent attempts; a negative first episode is not a title-wide absence. No frames or media are fetched. Positive evidence expires after five minutes without sliding on cache reads. Unsuccessful checks stay hidden and retry after a minute. Cache and cursor maps are bounded to 256 titles. New publisher evidence supersedes in-flight checks, and verification/rate-limit responses pause the queue with the server's longer Retry-After respected.
+
+The home call only reads cache and enqueues work. An unverified-only cold page returns without scanning further source pages; a later refresh can reach known dubbed titles on following pages. Tests hold verification behind a gate and confirm the home response returns before that gate opens. Existing categories and playback assertions remain required.
+
+The local shared Gradle cache was incomplete before compilation. Validation uses a disposable workspace cache seeded with existing dependencies, preserving the shared cache. Today's maintenance report already documents AniWave HTTP 403 verification responses and existing playback failures on master. New live results will be recorded separately; those failures will not be treated as passes or bypassed.

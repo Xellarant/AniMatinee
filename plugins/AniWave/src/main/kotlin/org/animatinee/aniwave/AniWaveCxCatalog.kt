@@ -33,6 +33,7 @@ internal data class AniWaveCxCard(
     val format: String,
     val year: Int?,
     val aliases: List<String>,
+    val dubCount: Int? = null,
 )
 
 internal data class AniWaveCxPage(val cards: List<AniWaveCxCard>, val hasNext: Boolean)
@@ -65,7 +66,10 @@ internal class AniWaveCxCatalog(
     baseUrl: String,
     private val get: suspend (String) -> String,
     private val postJson: suspend (String, String) -> String,
+    private val dubShelf: AniWaveDubShelfVerifier?,
 ) {
+    constructor(baseUrl: String, get: suspend (String) -> String, postJson: suspend (String, String) -> String) :
+        this(baseUrl, get, postJson, null)
     private val origin = URI(baseUrl.trimEnd('/'))
     private val mapper = ObjectMapper()
     private val classification = AniWaveClassification(get)
@@ -116,12 +120,22 @@ internal class AniWaveCxCatalog(
                 state.nextSourcePage = 1
                 state.ended = false
             }
+            fun renderedPages(): List<List<AniWaveCxCard>> = if (shelf != AniWaveCxShelf.DUBBED) state.pages else
+                state.pages.map { candidates -> candidates.filter {
+                    it.dubCount?.let { count -> count > 0 } ?: (dubShelf?.offer(it) == true)
+                } }.filter { it.isNotEmpty() }
+            var visible = renderedPages()
             // The widget wraps to its first page after the last. It supplies no next-page flag.
-            while (!state.ended && state.pages.size < page) {
+            while (!state.ended && visible.size < page) {
                 val root = mapper.readTree(get("$origin/api/home-widget?tab=$tab&page=${state.nextSourcePage}"))
                 val items = root?.get("items")
                 if (root?.text("status") != "success" || items?.isArray != true) {
                     throw IOException("AniWave returned an unreadable category.")
+                }
+                if (shelf == AniWaveCxShelf.DUBBED) items.forEach { row ->
+                    row.dubCount()?.let { count -> row.positiveInt("id")?.let { id ->
+                        if (count == 0) dubShelf?.forget(id) else dubShelf?.confirm(id)
+                    } }
                 }
                 val unseen = items.filter { it.positiveInt("id")?.let(state.ids::add) == true }
                 state.nextSourcePage++
@@ -129,15 +143,18 @@ internal class AniWaveCxCatalog(
                     state.ended = true
                 } else {
                     val cards = unseen.filterNot {
-                        val noDubs = shelf == AniWaveCxShelf.DUBBED && it.path("dubCount").let { count ->
-                            count.isIntegralNumber && count.canConvertToInt() && count.intValue() == 0
-                        }
+                        val noDubs = shelf == AniWaveCxShelf.DUBBED && it.dubCount() == 0
                         it.text("status") == "NOT_YET_RELEASED" || it.path("nextAiringEpisode").positiveInt("episode") == 1 || noDubs
                     }.mapNotNull(::card)
                     if (cards.isNotEmpty()) state.pages.add(cards)
+                    visible = renderedPages()
+                    // Do not scan more source pages while newly queued verification is pending.
+                    // A later refresh can continue past an unconfirmed page to known-positive titles.
+                    if (shelf == AniWaveCxShelf.DUBBED && cards.any { it.dubCount == null } && visible.size < page) break
                 }
             }
-            AniWaveCxPage(state.pages.getOrNull(page - 1).orEmpty(), page < state.pages.size || !state.ended)
+            // Keep candidates in cached pages so a newly verified title can appear on refresh.
+            AniWaveCxPage(visible.getOrNull(page - 1).orEmpty(), page < visible.size || !state.ended)
         }
     }
 
@@ -229,8 +246,12 @@ internal class AniWaveCxCatalog(
             id, title, watchUrl(id, title), row.image("poster") ?: cover.image("extraLarge") ?: cover.image("large"),
             row.text("format")?.uppercase(Locale.ROOT) ?: "UNKNOWN", row.positiveInt("year") ?: row.path("startDate").positiveInt("year"),
             (titles + row.strings("synonyms")).distinct(),
+            row.dubCount(),
         )
     }
+
+    private fun JsonNode.dubCount(): Int? = get("dubCount")?.takeIf { it.isIntegralNumber && it.canConvertToInt() }
+        ?.intValue()?.takeIf { it >= 0 }
 
     private fun watchUrl(id: Int, title: String): String {
         val slug = SLUG_BREAK.replace(title.lowercase(Locale.ROOT), "-").trim('-')

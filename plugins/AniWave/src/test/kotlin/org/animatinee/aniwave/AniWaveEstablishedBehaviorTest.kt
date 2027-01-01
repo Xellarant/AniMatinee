@@ -20,7 +20,7 @@ class AniWaveEstablishedBehaviorTest {
     private val headers = mapOf("User-Agent" to ANIWAVE_BROWSER_USER_AGENT,
         "Origin" to "https://strm.cx", "Referer" to "https://strm.cx/")
 
-    private fun row(id: Int, title: String) = """{"id":$id,"title":{"english":"$title"},"format":"TV","year":2024}"""
+    private fun row(id: Int, title: String) = """{"id":$id,"title":{"english":"$title"},"format":"TV","year":2024,"dubCount":1}"""
     private fun genreUrl(genre: String, page: Int): String = if (page == 1) {
         "https://aniwave.si/series/?genre%5B%5D=$genre&status=&type=&order=update"
     } else "https://aniwave.si/series/?page=$page&genre%5B0%5D=$genre&status=&type=&order=update"
