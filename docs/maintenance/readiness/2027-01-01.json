@@ -1,0 +1,41 @@
+{
+  "AniWave": {
+    "version": 284,
+    "fileHash": "sha256-64d201021203f21f1b918a4c838e1015ee95490c05d785ddb40250de547f0a18",
+    "tests": "unknown",
+    "home": "unknown",
+    "search": "unknown",
+    "metadata": "unknown",
+    "playback": "unknown",
+    "known_issues": "unknown",
+    "regressions": "unknown",
+    "google_tv": "unknown",
+    "evidence": "Dev 284 from a2c08193faec14df8e570788c162802561c8869b. Signature, catalog, raw package, release asset and build inputs verified. The overnight master run 53008888941 reproduced the Ghost unavailable dub error and missing BYFMS source from December 31. Those failures remain open. Today's candidate a207d73 changed AniWave and cannot supply v284 passes. Home raised ErrorLoadingException. Run 53149877778 passed 4 of 17 with zero skips. Nine cases hit catalog verification responses, Ghost lacked an audio flag and three bookmarks had no supported source. The separate vidcloud.co probe returned HTTP 302 in cloud and failed TLS in 53150331135. No new plugin failure established. Verify all suites, home, search, metadata, playback, issue impact and regressions on the exact package before confirming navigation, audio, captions, seek and resume on Google TV."
+  },
+  "Cineverse": {
+    "version": 261,
+    "fileHash": "sha256-7a12938ab2b8d13488e4986afc445b3252feddc6666d63354c11f6c5e03fe041",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
+    "google_tv": "unknown",
+    "evidence": "Dev 261 from f026f1588e018347188b26677e7fb149201bc066. Signature, catalog, raw package, release asset and build inputs verified. Unchanged plugin inputs on a207d73. Cloud packaging and CI 53149859543 passed. All 28 ordinary checks passed including both providers, search, metadata, saved navigation and website handoff. Both homes and the live preview check passed covering Astro Boy, Monster Squad and Santa Claus Conquers the Martians. Website playback only. No new regression observed. Confirm navigation, previews, artwork and website guidance for both brands on Google TV."
+  },
+  "PlutoTV": {
+    "version": 139,
+    "fileHash": "sha256-c3df0c546bb3d0960cb5a223448e07f8fa62a9e1f249cbcd61803f3c449152bf",
+    "tests": "pass",
+    "home": "pass",
+    "search": "pass",
+    "metadata": "pass",
+    "playback": "pass",
+    "known_issues": "pass",
+    "regressions": "pass",
+    "google_tv": "unknown",
+    "evidence": "Dev 139 from e6084168dbc60c2fdbbf771896b176d5d9cd8ad3. Signature, catalog, raw package, release asset and build inputs verified. Unchanged plugin inputs on a207d73. Cloud packaging and CI 53149859543 passed. All 16 ordinary checks passed including search, saved IDs, artwork and playlists. Home and live Yu-Gi-Oh! series details with episode bookmark passed. Nine US guest requests returned HTTP 200 through film and episode HLS variants. No keys or segments fetched. No new regression observed. Confirm navigation, saved movie and episode playback, seek, resume and available captions on Google TV."
+  }
+}
