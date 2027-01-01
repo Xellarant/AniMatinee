@@ -630,6 +630,10 @@ internal class AniWaveProvider(
             throw ErrorLoadingException(aniWaveFailureMessage(failures, "No supported player is available for this AniWave episode."))
         }
         cxWatch(canonical)?.let { watch ->
+            // The dub request can fail generically even when the episode listing explicitly excludes it.
+            if (watch.edition == CxEdition.DUB && audioCatalog?.confirmsMissingDub(watch.id, watch.number) == true) {
+                throw ErrorLoadingException("English dub is not listed for episode ${watch.number}.")
+            }
             if (loadCxLinks(watch, subtitleCallback, callback, failures)) return true
             if (watch.edition != CxEdition.ALL && failures.any {
                     it.problem == if (watch.edition == CxEdition.DUB) AniWaveProblem.NO_DUB else AniWaveProblem.NO_SUB

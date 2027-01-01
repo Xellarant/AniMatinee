@@ -49,6 +49,21 @@ class AniWaveAudioCatalogTest {
         assertEquals(setOf(1, 2), catalog.check(77, listOf(1, 2), 1).keys)
     }
 
+    @Test fun playbackDoesNotTrustACachedAbsenceAfterTimeoutAndPropagatesCancellation(): Unit = runBlocking {
+        var calls = 0
+        val catalog = AniWaveAudioCatalog({ _, _ ->
+            when (++calls) {
+                1 -> subOnly
+                2 -> { delay(1_000); subOnly }
+                else -> throw CancellationException("closed")
+            }
+        }, budgetMillis = 100)
+        assertEquals(subOnly, catalog.check(77, listOf(1), 1)[1])
+        assertFalse(catalog.confirmsMissingDub(77, 1))
+        assertThrows(CancellationException::class.java) { runBlocking { catalog.confirmsMissingDub(77, 1) } }
+        assertEquals(3, calls)
+    }
+
     @Test fun optionalBudgetKeepsCompletedEvidenceAndParentCancellationPropagates(): Unit = runBlocking {
         val catalog = AniWaveAudioCatalog({ _, number -> if (number == 2) delay(1_000); subOnly }, budgetMillis = 100)
         assertEquals(setOf(1), catalog.check(77, listOf(1, 2), 1).keys)

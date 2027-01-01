@@ -23,7 +23,17 @@ internal class AniWaveAudioCatalog(
     private val gate = Mutex()
     private val permits = Semaphore(3)
 
-    suspend fun check(id: Int, numbers: List<Int>, requested: Int): Map<Int, AniWaveCxAudio> {
+    suspend fun check(id: Int, numbers: List<Int>, requested: Int): Map<Int, AniWaveCxAudio> =
+        lookup(id, numbers, requested, confirmDub = false)
+
+    // A bookmark can outlive a missing dub. Only a fresh negative may stop playback.
+    // A cached positive saves a probe, but the normal player still verifies the requested audio.
+    suspend fun confirmsMissingDub(id: Int, episode: Int): Boolean =
+        lookup(id, listOf(episode), episode, confirmDub = true)[episode]?.dub == false
+
+    private suspend fun lookup(
+        id: Int, numbers: List<Int>, requested: Int, confirmDub: Boolean,
+    ): Map<Int, AniWaveCxAudio> {
         val result = java.util.concurrent.ConcurrentHashMap<Int, AniWaveCxAudio>()
         val candidates = numbers.distinct().filter { it > 0 }.let {
             if (it.size <= 24) it else it.filter { number -> number == requested }
@@ -37,7 +47,7 @@ internal class AniWaveAudioCatalog(
                             val key = id to number
                             val cached = synchronized(cache) { cache[key]?.takeIf {
                                 (clock() - it.at).coerceAtLeast(0) < TimeUnit.MINUTES.toMillis(5)
-                            }?.audio }
+                            }?.audio }?.takeIf { !confirmDub || it.dub == true }
                             val audio = cached ?: try {
                                 fetch(id, number)
                             } catch (cancelled: CancellationException) {

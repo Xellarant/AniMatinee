@@ -57,6 +57,69 @@ class AniWaveAudioAvailabilityTest {
         assertFalse(error.message.orEmpty().contains("player frame"))
     }
 
+    @Test fun savedDubChecksTheExactEpisodeBeforeAPlayerCanReturnAGenericFailure() {
+        val checks = mutableListOf<Pair<Int, Int>>()
+        val provider = AniWaveProvider({ error("No catalog fallback") }, { _, _ -> error("No search") },
+            audioCx = { id, episode ->
+                checks += id to episode
+                AniWaveCxAudio(true, true, false)
+            },
+            resolveCx = { _, _, _, _, _ -> throw AssertionError("Unavailable dub reached the resolver") })
+        for (fragment in listOf("dub", "dub|Fixture")) {
+            val error = assertThrows(ErrorLoadingException::class.java) {
+                runBlocking { provider.loadLinks("https://aniwave.bz/watch/fixture-77/ep-2#$fragment", false, {}, {}) }
+            }
+            assertTrue(error.message.orEmpty().startsWith("English dub is not listed for episode 2."))
+            assertFalse(error.message.orEmpty().contains("player frame"))
+        }
+        assertEquals(listOf(77 to 2, 77 to 2), checks)
+    }
+
+    @Test fun aNewlyListedDubCanPlayDespiteAnEarlierNegativeTitleCheck() = runBlocking {
+        var listed = false
+        val calls = mutableListOf<Int>()
+        val provider = AniWaveProvider({ metadata }, { _, _ -> "{}" },
+            audioCx = { _, episode ->
+                calls += episode
+                AniWaveCxAudio(true, true, listed)
+            },
+            resolveCx = { id, episode, dub, _, _ ->
+                assertEquals(77, id)
+                assertEquals(1, episode)
+                assertTrue(dub)
+                AniWaveCxOptions(streams = listOf(AniWaveCxStream("https://aniwave.cx/api/m?k=fixture", "Test", "HD")))
+            })
+        assertTrue((provider.load("$watch#dub") as AnimeLoadResponse).numbers().isEmpty())
+        listed = true
+        repeat(2) {
+            assertTrue(provider.loadLinks("$watch#dub", false, {}) { link ->
+                assertTrue(link.name.contains("English dub"))
+            })
+        }
+        assertEquals(2, calls.count { it == 1 })
+        assertEquals(4, calls.size)
+    }
+
+    @Test fun unknownDubFlagsNeverBlockPlaybackOrReplaceTheRequestedAudio() = runBlocking {
+        var probes = 0
+        val choices = mutableListOf<Boolean>()
+        val provider = AniWaveProvider({ error("No catalog fallback") }, { _, _ -> error("No search") },
+            audioCx = { _, _ ->
+                if (++probes == 1) throw java.io.IOException("Offline")
+                AniWaveCxAudio(true, true, null)
+            },
+            resolveCx = { _, _, dub, _, _ ->
+                choices += dub
+                AniWaveCxOptions(streams = listOf(AniWaveCxStream("https://aniwave.cx/api/m?k=fixture", "Test", "HD")))
+            })
+        repeat(2) { assertTrue(provider.loadLinks("$watch#dub", false, {}, {})) }
+        assertTrue(provider.loadLinks("$watch#sub", false, {}, {}))
+        assertTrue(provider.loadLinks("$watch#all", false, {}, {}))
+        assertEquals(2, probes)
+        assertEquals(listOf(true, true, false), choices.take(3))
+        assertEquals(listOf(false, true), choices.drop(3).sorted())
+    }
+
     @Test fun recoveredCatalogAlsoFiltersExplicitlyMissingAudio() = runBlocking {
         val recovered = """{"data":{"Media":{"id":77,"title":{"english":"Fixture"},"format":"TV",
             "status":"FINISHED","airingSchedule":{"pageInfo":{"hasNextPage":false},
