@@ -10,6 +10,17 @@ from pathlib import Path
 
 from releases import discover as modules
 
+# Independent minimum inventory from docs/feature-regressions.md.
+REQUIRED_HOMES = {
+    "AniWave": {"AniWave"},
+    "Cineverse": {"RetroCrush", "Midnight Pulp"},
+    "PlutoTV": {"Pluto TV"},
+}
+
+
+def missing_providers(module, rows):
+    return REQUIRED_HOMES.get(module, set()) - {row["provider"] for row in rows}
+
 
 def issue_marker(module, provider):
     key = hashlib.sha256(f"{module}\0{provider}".encode()).hexdigest()
@@ -77,6 +88,12 @@ def reconcile(root, reports, issues, run_url):
             failures += 1
             continue
 
+        missing = missing_providers(module, rows)
+        if missing:
+            failures += 1
+            print(f"{module}: incomplete home report. Missing providers: {', '.join(sorted(missing))}")
+
+        # An absent probe is a gap in evidence. Only actual results can change incidents.
         for row in rows:
             name, reason = row["provider"], row["failure"]
             marker = issue_marker(module, name)

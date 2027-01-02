@@ -41,7 +41,9 @@ The [readiness reporter](../scripts/readiness.py) verifies signatures, checksums
 
 For example, a build with 2/3 days before an executor outage keeps 2/3 throughout the outage. The next complete successful maintenance date brings it to 3/3. Yellow distinguishes gathering evidence from waiting only on Google TV. Red identifies failed checks or regressions. Green candidates can be proposed for weekly owner review. Already-Stable versions need no new promotion.
 
-The separate nightly Provider health summary reads the latest maintenance records and home reports. Before 06:00 it can use yesterday's completed record. Missing, incomplete or failed home probes prevent a green recommendation. Each module must report every provider in the [established inventory](feature-regressions.md), including both RetroCrush and Midnight Pulp for Cineverse. Additional providers are allowed and their failures still count. It never records a daily success or promotes anything.
+The separate nightly Provider health summary reads the latest maintenance records and home reports. Before 06:00 it can use yesterday's completed record. Missing, incomplete or failed home probes prevent a green recommendation. Each module must report every provider in the [established inventory](feature-regressions.md), including both RetroCrush and Midnight Pulp for Cineverse. Additional providers are allowed and their failures still count. The summary never records a daily success or promotes anything.
+
+The nightly issue reconciliation step also fails if an established provider is missing from its module’s report. It lists the missing names in the log and leaves their issues untouched. It still processes each reported provider independently.
 
 ## Fresh Actions evidence
 

@@ -1,6 +1,8 @@
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -24,7 +26,7 @@ class HealthTests(unittest.TestCase):
 
     def report(self, module, rows):
         path = self.reports / f"health-{module}"
-        path.mkdir(parents=True)
+        path.mkdir(parents=True, exist_ok=True)
         (path / "report.json").write_text(json.dumps(rows), encoding="utf-8")
 
     def run_report(self):
@@ -47,6 +49,45 @@ class HealthTests(unittest.TestCase):
         title, body = self.issues.open.call_args.args
         self.assertEqual(title, "[Provider health] Example / Film")
         self.assertTrue(body.startswith(issue_marker("Example", "Film")))
+
+    def test_partial_brand_report_fails_without_inventing_an_incident(self):
+        self.module("Cineverse")
+        for present, missing in [("RetroCrush", "Midnight Pulp"), ("Midnight Pulp", "RetroCrush")]:
+            with self.subTest(present=present):
+                self.report("Cineverse", [
+                    {"provider": present, "failure": None},
+                    {"provider": "New brand", "failure": None},
+                ])
+                # Exercise both an existing incident and a missing provider with no prior issue.
+                if missing == "Midnight Pulp":
+                    self.issues.open_incidents.return_value = {issue_marker("Cineverse", missing): {"number": 1}}
+                else:
+                    self.issues.open_incidents.return_value = {}
+                with redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(1, self.run_report())
+                self.assertIn("Missing providers: " + missing, output.getvalue())
+                self.issues.open.assert_not_called()
+                self.issues.resolve.assert_not_called()
+
+    def test_missing_provider_does_not_hide_reported_failure_or_other_module_recovery(self):
+        self.module("Cineverse")
+        self.module("PlutoTV")
+        self.report("Cineverse", [{"provider": "RetroCrush", "failure": "Timed out"}])
+        self.report("PlutoTV", [{"provider": "Pluto TV", "failure": None}])
+        recovered = {"number": 4}
+        self.issues.open_incidents.return_value = {issue_marker("PlutoTV", "Pluto TV"): recovered}
+        self.assertEqual(2, self.run_report())
+        self.issues.open.assert_called_once()
+        self.assertEqual(self.issues.open.call_args.args[0], "[Provider health] Cineverse / RetroCrush")
+        self.issues.resolve.assert_called_once_with(recovered, self.run_url)
+
+    def test_complete_inventory_allows_extra_providers(self):
+        self.module("Cineverse")
+        self.report("Cineverse", [{"provider": name, "failure": None}
+                                  for name in ("Midnight Pulp", "New brand", "RetroCrush")])
+        self.assertEqual(0, self.run_report())
+        self.issues.open.assert_not_called()
+        self.issues.resolve.assert_not_called()
 
     def test_repeat_failure_does_not_create_or_close_issue(self):
         self.module("Example")
