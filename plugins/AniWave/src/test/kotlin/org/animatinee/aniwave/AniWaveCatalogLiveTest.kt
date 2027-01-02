@@ -74,6 +74,35 @@ class AniWaveCatalogLiveTest {
         println("Dub shelf: ${absent.size} explicit zero-count titles excluded; ${offered.size} titles retained")
     }
 
+    @Test(timeout = 180_000) fun unknownDubCountNeedsBackgroundConfirmationBeforeAppearing() = live {
+        val url = "https://aniwave.cx/api/home-widget?tab=updated-dub&page=1"
+        val root = com.fasterxml.jackson.databind.ObjectMapper().readTree(aniWaveGuestPage(url))
+        val candidate = root.path("items").firstOrNull {
+            it.path("dubCount").canConvertToInt() && it.path("dubCount").asInt() > 0 &&
+                it.path("status").asText() != "NOT_YET_RELEASED" && it.path("nextAiringEpisode").path("episode").asInt() != 1
+        } ?: throw AssertionError("No positive-count title available for the live unknown-count control")
+        val id = candidate.path("id").asInt()
+        (candidate as com.fasterxml.jackson.databind.node.ObjectNode).remove("dubCount")
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val provider = AniWaveProvider(get = { requested ->
+            if (requested == url) root.toString() else { release.await(); aniWaveGuestPage(requested) }
+        }, verificationScope = scope)
+        val request = com.lagradost.cloudstream3.MainPageRequest("English Dubbed", "DUBBED", false)
+        fun contains(response: com.lagradost.cloudstream3.HomePageResponse) = response.items.flatMap { it.list }.any {
+            Regex("/watch/(?:[a-z0-9-]+-)?$id/ep-1#dub$").containsMatchIn(it.url)
+        }
+        try {
+            val first = withTimeout(2_000) { provider.getMainPage(1, request) }
+            assertFalse("Unknown-count title was advertised before verification", contains(first))
+            assertFalse("Home waited for the verification gate", release.isCompleted)
+            release.complete(Unit)
+            withTimeout(12_000) {
+                while (!contains(provider.getMainPage(1, request))) kotlinx.coroutines.delay(50)
+            }
+        } finally { provider.close(); scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
+    }
+
     private fun description(id: Int, title: String) = live {
         // A fresh provider per title prevents a cached plot from hiding an unavailable source.
         val provider = AniWaveProvider()

@@ -22,7 +22,7 @@ class AniWaveSourcesTest {
     private val legacySeries = "https://aniwave.si/series/dragon-ball-daima-dub/"
     private val legacyEp = "https://aniwave.si/dragon-ball-daima-dub-episode-2-english-dubbed/"
     private val cxSeries = "https://aniwave.cx/watch/dragon-ball-daima-170083/ep-1"
-    private val row = """"id":170083,"title":{"english":"$title"},"format":"TV","year":2024"""
+    private val row = """"id":170083,"title":{"english":"$title"},"format":"TV","year":2024,"dubCount":1"""
     private val search = """{"data":{"Page":{"media":[{$row}]}}}"""
     private val details = """{"status":"success","data":{$row,"poster":"https://image.test/cover.jpg",
         "banner":"https://image.test/back.jpg","synopsis":"A synopsis.","genres":["Action"],

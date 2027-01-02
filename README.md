@@ -42,6 +42,8 @@ If AniWave's title-information endpoint returns 404, the provider can recover th
 
 Audio-specific `.stream` bookmarks (`#sub` or `#dub`) retain their verified AniWave catalog route. Unfiltered `.stream` titles retain independent native playback. This keeps an available native player from overriding an explicitly requested audio edition.
 
+Unknown-count dub verification is implemented in [PR #33](https://github.com/Xellarant/AniMatinee/pull/33), pending successful live verification. It holds unknown titles off English Dubbed until background checks confirm a dubbed episode, then makes them available on refresh without awaiting those checks during home loading. This follow-up is not yet published; current AniWave verification responses block live acceptance. See [implementation and test evidence](docs/maintenance/2027-01-01-unknown-dub-verification.md).
+
 Search by genre with `genre:<name>`, such as `genre:Action` or `genre:Slice of Life`. The query is normalized to AniWave's genre archive slug, so genres outside the home shelves can also be searched.
 
 **Ecchi** and **Erotica** are restored as separate home shelves using the original AniWave.si genre archives. They retain their original genre definitions and pagination. Missing title descriptions use the exact AniList catalog ID; short sequel notes can include clearly labeled background from an explicitly linked prequel. Existing complete descriptions are preserved. The metadata client follows the site's direct AniList fallback when its proxy is rate limited or unavailable. See [description and shelf verification](docs/aniwave-domain-checks.md#title-descriptions-and-restored-genre-shelves).

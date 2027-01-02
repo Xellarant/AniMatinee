@@ -123,10 +123,14 @@ internal class AniWaveProvider(
     postJson: suspend (String, String) -> String,
     hasCxDub: suspend (Int, Int, String) -> Boolean = guestCxPlayback::hasDub,
     audioCx: (suspend (Int, Int) -> AniWaveCxAudio?)? = null,
+    verificationScope: kotlinx.coroutines.CoroutineScope? = null,
     private val resolveCx: suspend (Int, Int, Boolean, String, Int?) -> AniWaveCxOptions = guestCxPlayback::resolve,
 ) : MainAPI() {
     constructor(get: suspend (String) -> String = ::aniWaveGuestPage) : this(
         get, ::aniWaveGuestJson, audioCx = guestCxPlayback::audioAvailability)
+    constructor(verificationScope: kotlinx.coroutines.CoroutineScope,
+                get: suspend (String) -> String = ::aniWaveGuestPage) : this(
+        get, ::aniWaveGuestJson, audioCx = guestCxPlayback::audioAvailability, verificationScope = verificationScope)
     override var name = "AniWave"
     override var mainUrl = CX_ORIGIN
     override var lang = "en"
@@ -143,7 +147,16 @@ internal class AniWaveProvider(
 
     private val catalog = AniWaveCatalog("https://aniwave.si", get)
     private val playback = AniWavePlayback(get)
-    private val cx = AniWaveCxCatalog(CX_ORIGIN, get, postJson)
+    private val shelfProbe = audioCx?.let { AniWaveDubShelfProbe(it) }
+    private val dubShelf = verificationScope?.let { scope -> AniWaveDubShelfVerifier(scope, verify = { card ->
+        verifyUnknownDub(card)
+    }) }
+    private suspend fun verifyUnknownDub(card: AniWaveCxCard): Boolean {
+        val detail = cx.detail(card.url)?.takeIf { it.card.id == card.id } ?: return false
+        return shelfProbe?.verify(detail) == true
+    }
+    private val cx = AniWaveCxCatalog(CX_ORIGIN, get, postJson, dubShelf)
+    internal fun close() { dubShelf?.close() }
     internal fun descriptionDiagnostics(): List<AniWaveFailure> = cx.descriptionDiagnostics()
     private val streamCatalog = AniWaveStreamCatalog(get)
     private val streamPlayback = AniWaveStreamPlayback()
@@ -207,7 +220,7 @@ internal class AniWaveProvider(
         if (cxShelf != null) {
             val result = catalogAvailable { cx.home(page, cxShelf) }
                 ?: return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
-            if (result.cards.isEmpty()) return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
+            if (result.cards.isEmpty()) return newHomePageResponse(emptyList<HomePageList>(), hasNext = result.hasNext)
             return newHomePageResponse(request, result.cards.map { cxCard(it, dubOnly = cxShelf == AniWaveCxShelf.DUBBED) }, hasNext = result.hasNext)
         }
         val shelf = AniWaveShelf.entries.firstOrNull { it.data == request.data }
